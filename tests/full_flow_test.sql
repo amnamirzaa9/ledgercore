@@ -138,6 +138,9 @@ CALL t_check('6. settle: transfer SETTLED and linked to a SETTLEMENT transaction
              @istatus = 'SETTLED' AND @stype = 'SETTLEMENT',
              CONCAT_WS(' ', 'status =', @istatus, 'settlement txn =', @settle, @stype));
 
+SET @vs = (SELECT balance FROM ACCOUNT WHERE account_id = @sara);
+CALL t_check('6. settle: Sara (bank 2) received 3000', @vs = 3000, CONCAT('Sara = ', @vs));
+
 -- =====================================================================
 -- Step 7. Statement for Ali (B2: sp_generate_statement)
 --         Period: yesterday to tomorrow, so today's lines are inside.

@@ -5,17 +5,25 @@
 --
 --   1. Takes every PENDING inter-bank transfer (made by A2's
 --      sp_transfer_inter: sender -> source bank's CLEARING account).
---   2. Adds them up for each bank pair (source bank -> destination bank).
---   3. Posts ONE settlement per pair:
+--   2. Checks the receiver: dest_account_number must be an ACTIVE
+--      CUSTOMER account at the destination bank. If not, the transfer
+--      is NOT settled: it stays PENDING and is listed in the second
+--      result, so an admin can refund it with A2's sp_fail_transfer.
+--   3. For each bank pair (source bank -> destination bank) posts ONE
+--      settlement for the total:
 --        source bank's CLEARING  ->  destination bank's CLEARING
---      for the total of that pair.
---   4. Marks each transfer SETTLED and saves settlement_txn_id and
+--   4. Credits each receiver with their own amount:
+--        destination bank's CLEARING  ->  receiver's account
+--      (type SETTLEMENT, idempotency key 'CREDIT-<txn_id>')
+--   5. Marks each transfer SETTLED and saves settlement_txn_id and
 --      settled_at in INTERBANK_TRANSFER.
 --
---   Everything is one database transaction: either all pairs are
---   settled or none are.
+--   Everything is one database transaction: either all of it is
+--   settled or none of it is.
 --
---   Returns one row per bank pair settled.
+--   Returns two results:
+--     1) one row per bank pair settled
+--     2) transfers left PENDING because the receiver is not valid
 --   Safe to run again: transfers that are already SETTLED are skipped.
 --   Has its own START TRANSACTION / COMMIT, so call it on its own.
 --
@@ -47,6 +55,9 @@ main_block: BEGIN
     DECLARE v_key          VARCHAR(100);
     DECLARE v_last_txn     BIGINT;
     DECLARE v_next_txn     BIGINT;
+    DECLARE v_receiver     INT;
+    DECLARE v_amount       DECIMAL(18,2);
+    DECLARE v_credit_id    BIGINT;
 
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_no_row = TRUE;
 
@@ -62,10 +73,11 @@ main_block: BEGIN
     -- Work tables. TEMPORARY = only this connection can see them.
     DROP TEMPORARY TABLE IF EXISTS tmp_settle;
     CREATE TEMPORARY TABLE tmp_settle (
-        txn_id         BIGINT        PRIMARY KEY,
-        amount         DECIMAL(18,2) NOT NULL,
-        source_bank_id INT           NOT NULL,
-        dest_bank_id   INT           NOT NULL,
+        txn_id          BIGINT        PRIMARY KEY,
+        amount          DECIMAL(18,2) NOT NULL,
+        source_bank_id  INT           NOT NULL,
+        dest_bank_id    INT           NOT NULL,
+        dest_account_id INT           NOT NULL,
         INDEX idx_pair (source_bank_id, dest_bank_id)
     );
 
@@ -76,6 +88,15 @@ main_block: BEGIN
         transfers_settled INT,
         total_amount      DECIMAL(18,2),
         settlement_txn_id BIGINT
+    );
+
+    DROP TEMPORARY TABLE IF EXISTS tmp_settle_problem;
+    CREATE TEMPORARY TABLE tmp_settle_problem (
+        txn_id              BIGINT,
+        amount              DECIMAL(18,2),
+        dest_bank_id        INT,
+        dest_account_number VARCHAR(50),
+        reason              VARCHAR(100)
     );
 
     START TRANSACTION;
@@ -92,17 +113,39 @@ main_block: BEGIN
         COMMIT;
         DROP TEMPORARY TABLE IF EXISTS tmp_settle;
         DROP TEMPORARY TABLE IF EXISTS tmp_settle_result;
+        DROP TEMPORARY TABLE IF EXISTS tmp_settle_problem;
         SELECT 0 AS transfers_settled, 'Nothing to settle' AS result;
         LEAVE main_block;
     END IF;
 
-    -- 2. Copy them into the work table ----------------------------------------
-    INSERT INTO tmp_settle (txn_id, amount, source_bank_id, dest_bank_id)
-    SELECT t.txn_id, t.amount, i.source_bank_id, i.dest_bank_id
+    -- 2a. Transfers we CAN settle: the receiver is an ACTIVE customer
+    --     account at the destination bank.
+    INSERT INTO tmp_settle (txn_id, amount, source_bank_id, dest_bank_id, dest_account_id)
+    SELECT t.txn_id, t.amount, i.source_bank_id, i.dest_bank_id, a.account_id
     FROM TRANSACTIONS t
     JOIN INTERBANK_TRANSFER i ON i.txn_id = t.txn_id
+    JOIN ACCOUNT a            ON a.bank_id = i.dest_bank_id
+                             AND a.account_number = i.dest_account_number
+                             AND a.account_kind = 'CUSTOMER'
+                             AND a.status = 'ACTIVE'
     WHERE t.txn_type = 'INTER_TRANSFER'
       AND t.status = 'PENDING';
+
+    -- 2b. Transfers we can NOT settle: they stay PENDING and are listed.
+    INSERT INTO tmp_settle_problem (txn_id, amount, dest_bank_id, dest_account_number, reason)
+    SELECT t.txn_id, t.amount, i.dest_bank_id, i.dest_account_number,
+           CASE
+               WHEN a.account_id IS NULL         THEN 'Receiver account not found at destination bank'
+               WHEN a.account_kind <> 'CUSTOMER' THEN 'Receiver is not a customer account'
+               ELSE CONCAT('Receiver account is ', a.status)
+           END
+    FROM TRANSACTIONS t
+    JOIN INTERBANK_TRANSFER i ON i.txn_id = t.txn_id
+    LEFT JOIN ACCOUNT a       ON a.bank_id = i.dest_bank_id
+                             AND a.account_number = i.dest_account_number
+    WHERE t.txn_type = 'INTER_TRANSFER'
+      AND t.status = 'PENDING'
+      AND (a.account_id IS NULL OR a.account_kind <> 'CUSTOMER' OR a.status <> 'ACTIVE');
 
     -- 3. One settlement per bank pair ---------------------------------------
     pair_loop: LOOP
@@ -148,8 +191,9 @@ main_block: BEGIN
         SET v_key = CONCAT('SETTLE-', v_src, '-', v_dst, '-', v_first_txn);
         CALL sp_post_entries('SETTLEMENT', v_src_clearing, v_dst_clearing, v_total, v_key, v_settle_id);
 
-        -- mark each transfer of this pair SETTLED. One row at a time by
-        -- primary key, so it also works with Workbench "safe updates" on.
+        -- 4 + 5. For each transfer of this pair: credit the receiver, then
+        --        mark it SETTLED. One row at a time by primary key, so it
+        --        also works with Workbench "safe updates" on.
         SET v_last_txn = 0;
         row_loop: LOOP
             SET v_next_txn = NULL;
@@ -163,6 +207,15 @@ main_block: BEGIN
             IF v_next_txn IS NULL THEN
                 LEAVE row_loop;
             END IF;
+
+            SELECT dest_account_id, amount
+              INTO v_receiver, v_amount
+            FROM tmp_settle
+            WHERE txn_id = v_next_txn;
+
+            -- destination bank's CLEARING -> receiver's account
+            CALL sp_post_entries('SETTLEMENT', v_dst_clearing, v_receiver, v_amount,
+                                 CONCAT('CREDIT-', v_next_txn), v_credit_id);
 
             UPDATE INTERBANK_TRANSFER
                SET settlement_txn_id = v_settle_id,
@@ -184,13 +237,20 @@ main_block: BEGIN
 
     COMMIT;
 
-    -- 4. Report ---------------------------------------------------------------
+    -- Report ----------------------------------------------------------------
+    -- 1) what was settled
     SELECT source_bank_id, dest_bank_id, transfers_settled, total_amount, settlement_txn_id
     FROM tmp_settle_result
     ORDER BY source_bank_id, dest_bank_id;
 
+    -- 2) what was left PENDING (refund these with sp_fail_transfer)
+    SELECT txn_id, amount, dest_bank_id, dest_account_number, reason
+    FROM tmp_settle_problem
+    ORDER BY txn_id;
+
     DROP TEMPORARY TABLE IF EXISTS tmp_settle;
     DROP TEMPORARY TABLE IF EXISTS tmp_settle_result;
+    DROP TEMPORARY TABLE IF EXISTS tmp_settle_problem;
 END main_block$$
 
 DELIMITER ;

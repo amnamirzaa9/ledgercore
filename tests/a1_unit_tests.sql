@@ -230,6 +230,12 @@ VALUES (@inter1, @bank1, @bank2, @sara_no);
 CALL sp_post_entries('INTER_TRANSFER', @ali, @clear1, 50.00, @k3b, @inter2);
 INSERT INTO INTERBANK_TRANSFER (txn_id, source_bank_id, dest_bank_id, dest_account_number)
 VALUES (@inter2, @bank1, @bank2, @sara_no);
+-- and one to an account number that does not exist at bank 2
+-- (it stays PENDING until A2's sp_fail_transfer refunds it)
+SET @k3c = CONCAT('A1T-', @tag, '-inter3');
+CALL sp_post_entries('INTER_TRANSFER', @ali, @clear1, 30.00, @k3c, @inter3);
+INSERT INTO INTERBANK_TRANSFER (txn_id, source_bank_id, dest_bank_id, dest_account_number)
+VALUES (@inter3, @bank1, @bank2, CONCAT('NOPE', @tag));
 COMMIT;
 
 SET @v = (SELECT status FROM TRANSACTIONS WHERE txn_id = @inter1);
@@ -263,6 +269,25 @@ SET @ssum = (SELECT SUM(t.amount)
              WHERE i.settlement_txn_id = @st1);
 CALL t_check('settlement: settlement amount = total of its transfers',
              @samt = @ssum AND @ssum >= 150, CONCAT_WS(' ', 'settlement =', @samt, 'transfers =', @ssum));
+
+-- the receiver gets the money
+SET @v = (SELECT balance FROM ACCOUNT WHERE account_id = @sara);
+CALL t_check('settlement: receiver (Sara, bank 2) now has 150',
+             @v = 150, CONCAT('Sara = ', @v));
+
+SET @ctype = (SELECT txn_type        FROM TRANSACTIONS WHERE idempotency_key = CONCAT('CREDIT-', @inter1));
+SET @cfrom = (SELECT from_account_id FROM TRANSACTIONS WHERE idempotency_key = CONCAT('CREDIT-', @inter1));
+SET @cto   = (SELECT to_account_id   FROM TRANSACTIONS WHERE idempotency_key = CONCAT('CREDIT-', @inter1));
+SET @camt  = (SELECT amount          FROM TRANSACTIONS WHERE idempotency_key = CONCAT('CREDIT-', @inter1));
+CALL t_check('settlement: credit goes from bank 2 CLEARING to Sara for 100',
+             @ctype = 'SETTLEMENT' AND @cfrom = @clear2 AND @cto = @sara AND @camt = 100,
+             CONCAT_WS(' ', @ctype, 'from', @cfrom, 'to', @cto, 'amount', @camt));
+
+-- unknown receiver: not settled, still PENDING
+SET @s3  = (SELECT status            FROM TRANSACTIONS       WHERE txn_id = @inter3);
+SET @st3 = (SELECT settlement_txn_id FROM INTERBANK_TRANSFER WHERE txn_id = @inter3);
+CALL t_check('settlement: transfer to an unknown account stays PENDING, not settled',
+             @s3 = 'PENDING' AND @st3 IS NULL, CONCAT_WS(' ', 'status =', @s3, 'settlement =', @st3));
 
 -- running it again posts nothing new
 SET @n_before = (SELECT COUNT(*) FROM TRANSACTIONS WHERE txn_type = 'SETTLEMENT');
