@@ -53,8 +53,11 @@ SET v_cash = fn_bank_account(v_bank_id, 'CASH');
 | `sp_withdraw` | customer | bank `CASH` | `WITHDRAWAL` |
 | `sp_transfer_intra` | customer | customer (same bank) | `INTRA_TRANSFER` |
 | `sp_transfer_inter` | customer | sender's bank `CLEARING` | `INTER_TRANSFER` (stays `PENDING`) |
-| `sp_run_settlement` | source bank `CLEARING` | destination bank `CLEARING` | `SETTLEMENT` |
+| `sp_run_settlement` (1 per bank pair) | source bank `CLEARING` | destination bank `CLEARING` | `SETTLEMENT` |
+| `sp_run_settlement` (1 per transfer) | destination bank `CLEARING` | receiver's account | `SETTLEMENT` (key `CREDIT-<txn_id>`) |
 | `sp_fail_transfer` | sender's bank `CLEARING` | customer (refund) | `REVERSAL` |
+
+**Team decision (A1 + A2):** settlement also credits the receiver. When Ali (bank 1) sends 500 to Sara (bank 2), Sara's balance goes up by 500 when `sp_run_settlement` runs. If the receiver's account number doesn't exist at the destination bank, or isn't an `ACTIVE` customer account, that transfer is **not** settled. It stays `PENDING` and `sp_run_settlement` lists it in its second result, so it can be refunded with `sp_fail_transfer`.
 
 ## Example: `sp_deposit`
 
@@ -77,7 +80,7 @@ END
 
 ## Notes for `sp_transfer_inter` and `sp_fail_transfer`
 
-- `sp_transfer_inter`: in one transaction, call `sp_post_entries('INTER_TRANSFER', sender, fn_bank_account(sender_bank, 'CLEARING'), ...)` and then insert the `INTERBANK_TRANSFER` row (`txn_id`, `source_bank_id`, `dest_bank_id`, `dest_account_number`). The status is `PENDING` automatically. Refuse if `dest_bank_id` is the sender's own bank.
+- `sp_transfer_inter`: in one transaction, call `sp_post_entries('INTER_TRANSFER', sender, fn_bank_account(sender_bank, 'CLEARING'), ...)` and then insert the `INTERBANK_TRANSFER` row (`txn_id`, `source_bank_id`, `dest_bank_id`, `dest_account_number`). The status is `PENDING` automatically. Refuse if `dest_bank_id` is the sender's own bank. It's also a good idea to refuse straight away if `dest_acc_no` is not an `ACTIVE` customer account at `dest_bank_id`, so the customer gets the error immediately instead of waiting for settlement.
 - `sp_fail_transfer`: lock the transaction row with `SELECT ... FOR UPDATE` and only continue if it is still `PENDING`. That way it can never run on a transfer that `sp_run_settlement` is settling at the same moment.
 - `sp_transfer_intra` and `sp_run_settlement` have their own `START TRANSACTION`/`COMMIT`. Don't call them inside another open transaction (for example from the scheduled-payment event); MySQL would commit your open transaction early.
 
