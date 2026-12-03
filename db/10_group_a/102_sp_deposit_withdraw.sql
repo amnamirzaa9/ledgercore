@@ -54,15 +54,6 @@ BEGIN
 END$$
 
 
--- ---------------------------------------------------------------------
--- sp_withdraw
---   Order of checks matters:
---     1. is the key already used?  (a retry must return the old result,
---        not fail with "not enough money")
---     2. enough money?
---     3. daily limit?
---     4. post
--- ---------------------------------------------------------------------
 CREATE PROCEDURE sp_withdraw(
     IN p_account_id INT,
     IN p_amount     DECIMAL(18,2),

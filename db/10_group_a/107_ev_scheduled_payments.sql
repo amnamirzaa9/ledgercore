@@ -1,19 +1,7 @@
--- =====================================================================
--- 107_ev_scheduled_payments.sql           Owner: A2         UC13
--- ---------------------------------------------------------------------
---   sp_run_scheduled_payments()    pays every due, active payment
---   ev_scheduled_payments          EVENT: runs the procedure once a day
---
--- Turn the scheduler on first:   SET GLOBAL event_scheduler = ON;
--- Test without waiting a day:    CALL sp_run_scheduled_payments();
---
--- It posts through sp_post_entries (INTRA_TRANSFER) and does NOT call
--- sp_transfer_intra: that procedure has its own COMMIT and would close
--- our open transaction early.
--- =====================================================================
+
 USE ledgercore;
 
-DROP EVENT     IF EXISTS ev_scheduled_payments;
+DROP EVENT IF EXISTS ev_scheduled_payments;
 DROP PROCEDURE IF EXISTS sp_run_scheduled_payments;
 
 DELIMITER $$
@@ -42,25 +30,43 @@ BEGIN
 
     pay_loop: LOOP
         FETCH cur INTO v_id, v_from, v_to, v_amount, v_freq, v_next;
+
         IF v_done THEN
             LEAVE pay_loop;
         END IF;
 
-        -- One payment per block: if it fails (for example not enough money),
-        -- undo only that payment, leave next_run_at as it is (so it is tried
-        -- again on the next run) and carry on with the others.
+        -- One payment per block: if it fails, undo only that payment.
         BEGIN
             DECLARE EXIT HANDLER FOR SQLEXCEPTION
             BEGIN
                 ROLLBACK;
             END;
 
+            -- Validate that both accounts are CUSTOMER accounts
+            -- belonging to the same bank.
+            IF (
+                SELECT COUNT(*)
+                FROM ACCOUNT a
+                JOIN ACCOUNT b ON b.bank_id = a.bank_id
+                WHERE a.account_id = v_from
+                  AND b.account_id = v_to
+                  AND a.account_kind = 'CUSTOMER'
+                  AND b.account_kind = 'CUSTOMER'
+            ) = 0 THEN
+
+                SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT =
+                'Scheduled payment must be between customer accounts in the same bank';
+
+            END IF;
+
             START TRANSACTION;
 
             CALL sp_post_entries(
                 'INTRA_TRANSFER', v_from, v_to, v_amount,
                 CONCAT('SCHED-', v_id, '-', DATE_FORMAT(v_next, '%Y%m%d%H%i%s')),
-                v_txn_id);
+                v_txn_id
+            );
 
             UPDATE SCHEDULED_PAYMENT
             SET next_run_at = CASE v_freq
