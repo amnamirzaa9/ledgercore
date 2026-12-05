@@ -6,7 +6,7 @@ Database Systems course project · 4 members · 2 groups
 
 | Group | Works on | Person 1 | Person 2 |
 |---|---|---|---|
-| **A** | Money movement: deposit, withdraw, transfers, settlement | A1: Amna Mirza | A2: ________ |
+| **A** | Money movement: deposit, withdraw, transfers, settlement | A1: Amna Mirza | A2: Bismah Adil |
 | **B** | Customers, accounts, reports and security | B1: ________ | B2: ________ |
 
 ---
