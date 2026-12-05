@@ -1,3 +1,4 @@
+
 USE ledgercore;
 
 DROP PROCEDURE IF EXISTS sp_close_account;
@@ -8,34 +9,50 @@ CREATE PROCEDURE sp_close_account(
     IN p_account_id INT
 )
 BEGIN
-    DECLARE v_status VARCHAR(20);
-    DECLARE v_account_count INT DEFAULT 0;
+    DECLARE v_status VARCHAR(20) DEFAULT NULL;
+    DECLARE v_account_kind VARCHAR(20) DEFAULT NULL;
     DECLARE v_ledger_balance DECIMAL(18,2) DEFAULT 0.00;
+    DECLARE v_not_found BOOLEAN DEFAULT FALSE;
 
-    -- Check whether the account exists
-    SELECT COUNT(*)
-    INTO v_account_count
+    -- Handle missing account
+    DECLARE CONTINUE HANDLER FOR NOT FOUND
+        SET v_not_found = TRUE;
+
+    -- Roll back if any SQL error occurs
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+
+    START TRANSACTION;
+
+    -- 1. Lock account row
+    SELECT status, account_kind
+    INTO v_status, v_account_kind
     FROM ACCOUNT
-    WHERE account_id = p_account_id;
+    WHERE account_id = p_account_id
+    FOR UPDATE;
 
-    IF v_account_count = 0 THEN
+    -- 2. Verify account exists
+    IF v_not_found THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Account does not exist';
     END IF;
 
-    -- Retrieve the current account status
-    SELECT status
-    INTO v_status
-    FROM ACCOUNT
-    WHERE account_id = p_account_id;
+    -- 3. Only customer accounts can be closed
+    IF v_account_kind <> 'CUSTOMER' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Only customer accounts can be closed';
+    END IF;
 
-    -- Prevent closing an already closed account
+    -- 4. Prevent closing an already closed account
     IF v_status = 'CLOSED' THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Account is already closed';
     END IF;
 
-    -- Calculate the actual balance from ledger entries
+    -- 5. Calculate actual ledger balance
     SELECT COALESCE(
         SUM(
             CASE
@@ -50,15 +67,19 @@ BEGIN
     FROM LEDGER_ENTRY
     WHERE account_id = p_account_id;
 
-    -- Close only if the ledger balance is zero
+    -- 6. Only close accounts with zero balance
     IF v_ledger_balance <> 0.00 THEN
         SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'Cannot close account: balance is not zero';
+        SET MESSAGE_TEXT =
+            'Cannot close account: balance is not zero';
     END IF;
 
+    -- 7. Close account
     UPDATE ACCOUNT
     SET status = 'CLOSED'
     WHERE account_id = p_account_id;
+
+    COMMIT;
 
 END //
 

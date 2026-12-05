@@ -22,6 +22,22 @@ BEGIN
     DECLARE v_i INT DEFAULT 0;
     DECLARE v_exists INT DEFAULT 0;
 
+        -- Verify account creation permissions
+    IF NOT COALESCE(
+        (
+            fn_current_role() = 'ADMIN'
+            OR p_customer_id = fn_current_customer()
+            OR (
+                fn_current_role() IS NULL
+                AND SUBSTRING_INDEX(USER(), '@', 1) <> 'ledger_customer'
+            )
+        ),
+        FALSE
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'You can only open accounts for yourself';
+    END IF;
+
     -- 1. Validate customer
     SELECT COUNT(*)
     INTO v_customer_count
@@ -44,7 +60,7 @@ BEGIN
         SET MESSAGE_TEXT = 'Bank does not exist';
     END IF;
 
-    -- 3. Validate account type
+        -- 3. Validate account type
     SELECT COUNT(*)
     INTO v_type_count
     FROM ACCOUNT_TYPE
@@ -53,6 +69,17 @@ BEGIN
     IF v_type_count = 0 THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Account type does not exist';
+    END IF;
+
+    -- Prevent customers from opening SYSTEM accounts
+    IF EXISTS (
+        SELECT 1
+        FROM ACCOUNT_TYPE
+        WHERE account_type_id = p_account_type_id
+          AND type_name = 'SYSTEM'
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Customers cannot open a SYSTEM account';
     END IF;
 
     -- 4. Generate a unique LCAN-16 account number

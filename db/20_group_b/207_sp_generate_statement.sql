@@ -23,6 +23,15 @@ BEGIN
         RESIGNAL;
     END;
 
+        -- Verify that the current user can access this account
+    IF NOT COALESCE(
+        fn_can_see_account(p_account_id),
+        FALSE
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'You can only use your own accounts';
+    END IF;
+
     START TRANSACTION;
 
     -- 1. Validate the date range
