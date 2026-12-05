@@ -95,7 +95,7 @@ END$$
 --   CUSTOMER         -> only their own accounts
 --   Nobody logged in -> allowed only for developer logins (root etc.),
 --                       never for the app login 'ledger_customer'
---                       (made in 206_security_roles.sql)
+--                       (made in 299_security_roles.sql)
 -- ---------------------------------------------------------------------
 CREATE FUNCTION fn_can_see_account(p_account_id INT)
 RETURNS BOOLEAN

@@ -217,24 +217,24 @@ CALL t_check('transfer_intra: cannot send to the bank CASH account',
              @err LIKE '%customer accounts%', @err);
 
 -- security (UC18): a customer can only send from their OWN account.
--- We pretend to be logged in by setting the two session variables that
--- B1's sp_log_in sets, then reset them so the rest runs as developer.
-SET @current_customer_id = NULL, @current_role = NULL;
+-- We pretend to be logged in with B1's test-only sp_dev_login_as
+-- (no password), then log out so the rest runs as developer.
+CALL sp_dev_login_as(NULL);
 INSERT INTO CUSTOMER (full_name, email, phone, password_hash, role, created_at)
 VALUES ('A1 Other Customer', CONCAT('a1other', @tag, '@test.com'), '03000000001',
         SHA2('test-only', 256), 'CUSTOMER', NOW());
 SET @other = LAST_INSERT_ID();
 
-SET @current_customer_id = @other, @current_role = 'CUSTOMER';     -- someone else
+CALL sp_dev_login_as(@other);     -- someone else
 SET @k = CONCAT('A1T-', @tag, '-intra-notmine');
 CALL t_try('CALL sp_transfer_intra(@ali, @bilal, 10.00, @k)', @err);
 SET @n = (SELECT COUNT(*) FROM TRANSACTIONS WHERE idempotency_key = @k);
 
-SET @current_customer_id = @cust, @current_role = 'CUSTOMER';      -- the owner
+CALL sp_dev_login_as(@cust);      -- the owner
 SET @k2b = CONCAT('A1T-', @tag, '-intra-mine');
 CALL t_try('CALL sp_transfer_intra(@ali, @bilal, 10.00, @k2b)', @err2);
 
-SET @current_customer_id = NULL, @current_role = NULL;             -- developer again
+CALL sp_dev_login_as(NULL);             -- developer again
 
 CALL t_check('security: a customer cannot send from someone else''s account',
              @err LIKE '%own accounts%' AND @n = 0, @err);

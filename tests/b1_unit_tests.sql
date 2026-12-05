@@ -5,7 +5,7 @@
 --   Phase 0  tables + starting data      (001, 009)
 --   Phase 1  sp_sign_up, sp_log_in        (201)
 --   Phase 2  sp_account_history, sp_balance_at, fn_balance_at (203)
---   Phase 3  roles and views              (206)
+--   Phase 3  roles and views              (299)
 --
 -- A check shows SKIP when the file it needs is not loaded yet.
 -- Phase 2 needs A2's tables and A1's sp_post_entries (101).
@@ -228,6 +228,12 @@ SET @tbl_grants = (SELECT COUNT(*) FROM mysql.tables_priv
                      AND UPPER(Table_name) NOT IN ('V_MY_ACCOUNTS', 'V_MY_LEDGER', 'BANK', 'ACCOUNT_TYPE'));
 CALL t_check_if(@p3, '3. customer role has no rights on private tables', @tbl_grants = 0,
                 CONCAT('table grants = ', @tbl_grants));
+
+SET @cash_grants = (SELECT COUNT(*) FROM mysql.procs_priv
+                    WHERE User = 'ledger_customer_role' AND Db = 'ledgercore'
+                      AND LOWER(Routine_name) IN ('sp_deposit', 'sp_withdraw'));
+CALL t_check_if(@p3, '3. customer can NOT call sp_deposit / sp_withdraw (cash desk only)',
+                @cash_grants = 0, CONCAT('cash grants = ', @cash_grants));
 
 CALL t_try(CONCAT('CALL sp_log_in(''', @email1, ''', ''Secret#123'')'), @err);
 CALL t_try('SET @mine = (SELECT COUNT(*) FROM v_my_accounts)', @err);

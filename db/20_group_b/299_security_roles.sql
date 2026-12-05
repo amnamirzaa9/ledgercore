@@ -1,5 +1,5 @@
 -- =====================================================================
--- 206_security_roles.sql                    Owner: B1   UC18 (Phase 3)
+-- 299_security_roles.sql                    Owner: B1   UC18 (Phase 3)
 -- ---------------------------------------------------------------------
 -- Role-based access. MySQL has no row-level security, so we do it in
 -- three layers:
@@ -21,9 +21,12 @@
 -- (SQL SECURITY DEFINER, the MySQL default), so a customer can change
 -- data only through our procedures, which check every rule.
 --
--- Run this file LAST (after every 1xx and 2xx file). It only grants
--- procedures that exist, so it works even if some are not written yet.
--- Re-run it after adding new procedures.
+-- Numbered 299 so it always runs LAST (after every 1xx and 2xx file).
+-- It only grants procedures that exist, so it works even if some are
+-- not written yet. Re-run it after adding new procedures.
+--
+-- Cash (sp_deposit, sp_withdraw) is handled by staff at the cash desk,
+-- so customers do NOT get those; admins have EXECUTE on everything.
 -- =====================================================================
 USE ledgercore;
 
@@ -90,7 +93,6 @@ BEGIN
           AND ROUTINE_TYPE   = 'PROCEDURE'
           AND ROUTINE_NAME IN ('sp_sign_up', 'sp_log_in', 'sp_log_out',
                                'sp_open_account',
-                               'sp_deposit', 'sp_withdraw',
                                'sp_transfer_intra', 'sp_transfer_inter',
                                'sp_account_history', 'sp_balance_at',
                                'sp_generate_statement',
