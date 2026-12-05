@@ -7,6 +7,7 @@
 --   (Different banks: use A2's sp_transfer_inter.)
 --
 --   Steps:
+--     0. security (UC18): only the owner (or an admin) may send from p_from_id
 --     1. lock both accounts with SELECT ... FOR UPDATE, smaller id first
 --     2. same idempotency_key seen before -> return the old result, move nothing
 --     3. check both accounts and that the sender has enough money
@@ -85,6 +86,15 @@ main_block: BEGIN
         ROLLBACK;
         RESIGNAL;
     END;
+
+    -- Security (UC18): a customer may only send from their OWN account.
+    -- fn_can_see_account is B1's (db/20_group_b/201_sp_sign_up_log_in.sql):
+    -- ADMIN -> any account, CUSTOMER -> own accounts, developer login
+    -- (root) with nobody logged in -> allowed, so the tests still work.
+    -- COALESCE: if the answer is ever NULL, treat it as "no".
+    IF NOT COALESCE(fn_can_see_account(p_from_id), FALSE) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'You can only use your own accounts';
+    END IF;
 
     -- 0. Check the inputs --------------------------------------------------
     IF p_amount IS NULL OR p_amount <= 0 THEN
