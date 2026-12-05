@@ -8,11 +8,19 @@
 --   sp_sign_up         UC1: make a new customer
 --   sp_log_in          UC2: check password, start the session
 --   sp_log_out         end the session
+--   sp_dev_login_as    TESTS ONLY: pretend a customer is logged in
 --
--- Session: sp_log_in saves the user in two session variables,
---   @current_customer_id and @current_role.
--- They live only on that MySQL connection, so two people logged in
--- on two connections never see each other's session.
+-- Session (who is logged in) is kept in the table APP_SESSION, one row
+-- per MySQL connection: (connection_id, session_token, customer_id, role)
+--   - sp_log_in writes the row for CONNECTION_ID() with a random token,
+--     and keeps the token in @session_token on that connection.
+--   - The functions only trust a row whose connection_id = CONNECTION_ID()
+--     AND whose token = @session_token.
+--   - Customers have no rights on APP_SESSION, so they can't fake a login.
+--     Typing SET @current_role = 'ADMIN' does nothing any more, and a
+--     guessed @session_token can't match a row they didn't create.
+--   - The token also protects against a reused connection id after a
+--     server restart. Sessions older than 1 day are cleared at log in.
 -- =====================================================================
 USE ledgercore;
 
@@ -23,6 +31,23 @@ DROP FUNCTION  IF EXISTS fn_can_see_account;
 DROP PROCEDURE IF EXISTS sp_sign_up;
 DROP PROCEDURE IF EXISTS sp_log_in;
 DROP PROCEDURE IF EXISTS sp_log_out;
+DROP PROCEDURE IF EXISTS sp_dev_login_as;
+
+-- ---------------------------------------------------------------------
+-- APP_SESSION: who is logged in on which MySQL connection
+-- (re-running this file logs everybody out)
+-- ---------------------------------------------------------------------
+DROP TABLE IF EXISTS APP_SESSION;
+CREATE TABLE APP_SESSION (
+    connection_id BIGINT UNSIGNED NOT NULL,
+    session_token CHAR(32)        NOT NULL,
+    customer_id   INT             NOT NULL,
+    role          VARCHAR(10)     NOT NULL,
+    logged_in_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_app_session          PRIMARY KEY (connection_id),
+    CONSTRAINT fk_app_session_customer FOREIGN KEY (customer_id)
+        REFERENCES CUSTOMER (customer_id) ON DELETE CASCADE
+);
 
 DELIMITER $$
 
@@ -38,20 +63,30 @@ END$$
 
 -- ---------------------------------------------------------------------
 -- Who is logged in on this connection (NULL if nobody)
--- Views can't read @variables directly, but they can call these.
+-- Reads APP_SESSION; views call these too.
 -- ---------------------------------------------------------------------
 CREATE FUNCTION fn_current_customer()
 RETURNS INT
-NO SQL
+READS SQL DATA
 BEGIN
-    RETURN @current_customer_id;
+    DECLARE v_id INT DEFAULT NULL;
+    SELECT customer_id INTO v_id
+    FROM APP_SESSION
+    WHERE connection_id = CONNECTION_ID()
+      AND session_token = @session_token;
+    RETURN v_id;
 END$$
 
 CREATE FUNCTION fn_current_role()
 RETURNS VARCHAR(10)
-NO SQL
+READS SQL DATA
 BEGIN
-    RETURN @current_role;
+    DECLARE v_role VARCHAR(10) DEFAULT NULL;
+    SELECT role INTO v_role
+    FROM APP_SESSION
+    WHERE connection_id = CONNECTION_ID()
+      AND session_token = @session_token;
+    RETURN v_role;
 END$$
 
 -- ---------------------------------------------------------------------
@@ -60,25 +95,26 @@ END$$
 --   CUSTOMER         -> only their own accounts
 --   Nobody logged in -> allowed only for developer logins (root etc.),
 --                       never for the app login 'ledger_customer'
---                       (made in 206_security_roles.sql)
+--                       (made in 299_security_roles.sql)
 -- ---------------------------------------------------------------------
 CREATE FUNCTION fn_can_see_account(p_account_id INT)
 RETURNS BOOLEAN
 READS SQL DATA
 BEGIN
+    DECLARE v_role  VARCHAR(10) DEFAULT fn_current_role();
     DECLARE v_owner INT DEFAULT NULL;
 
-    IF @current_role = 'ADMIN' THEN
+    IF v_role = 'ADMIN' THEN
         RETURN TRUE;
     END IF;
 
-    IF @current_role IS NULL THEN
+    IF v_role IS NULL THEN
         -- USER() = the login that opened this connection
         RETURN SUBSTRING_INDEX(USER(), '@', 1) <> 'ledger_customer';
     END IF;
 
     SELECT customer_id INTO v_owner FROM ACCOUNT WHERE account_id = p_account_id;
-    RETURN v_owner IS NOT NULL AND v_owner = @current_customer_id;
+    RETURN v_owner IS NOT NULL AND v_owner = fn_current_customer();
 END$$
 
 -- ---------------------------------------------------------------------
@@ -153,11 +189,15 @@ BEGIN
     DECLARE v_name   VARCHAR(100);
     DECLARE v_role   VARCHAR(10);
     DECLARE v_stored VARCHAR(100);
+    DECLARE v_token  CHAR(32);
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_id = NULL;
 
-    -- Logging in again always clears the old session first
-    SET @current_customer_id = NULL;
-    SET @current_role        = NULL;
+    -- Logging in again always clears the old session first,
+    -- and old sessions (over 1 day) are cleaned up
+    DELETE FROM APP_SESSION
+    WHERE connection_id = CONNECTION_ID()
+       OR logged_in_at < NOW() - INTERVAL 1 DAY;
+    SET @session_token = NULL;
 
     SELECT customer_id, full_name, role, password_hash
       INTO v_id, v_name, v_role, v_stored
@@ -172,8 +212,10 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Wrong email or password';
     END IF;
 
-    SET @current_customer_id = v_id;
-    SET @current_role        = v_role;
+    SET v_token = HEX(RANDOM_BYTES(16));
+    INSERT INTO APP_SESSION (connection_id, session_token, customer_id, role)
+    VALUES (CONNECTION_ID(), v_token, v_id, v_role);
+    SET @session_token = v_token;
 
     SELECT v_id AS customer_id, v_name AS full_name, v_role AS role;
 END$$
@@ -183,9 +225,40 @@ END$$
 -- ---------------------------------------------------------------------
 CREATE PROCEDURE sp_log_out()
 BEGIN
-    SET @current_customer_id = NULL;
-    SET @current_role        = NULL;
+    DELETE FROM APP_SESSION WHERE connection_id = CONNECTION_ID();
+    SET @session_token = NULL;
     SELECT 'Logged out' AS message;
+END$$
+
+-- ---------------------------------------------------------------------
+-- sp_dev_login_as(customer_id)   TESTS ONLY
+--   Pretends that customer is logged in on this connection, without a
+--   password, so test files can check the security rules.
+--   NULL = log out. Refused for the app logins (ledger_customer,
+--   ledger_admin), so it only works for developers (root).
+-- ---------------------------------------------------------------------
+CREATE PROCEDURE sp_dev_login_as(IN p_customer_id INT)
+BEGIN
+    DECLARE v_role  VARCHAR(10) DEFAULT NULL;
+    DECLARE v_token CHAR(32);
+
+    IF SUBSTRING_INDEX(USER(), '@', 1) IN ('ledger_customer', 'ledger_admin') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'sp_dev_login_as is only for developers';
+    END IF;
+
+    DELETE FROM APP_SESSION WHERE connection_id = CONNECTION_ID();
+    SET @session_token = NULL;
+
+    IF p_customer_id IS NOT NULL THEN
+        SELECT role INTO v_role FROM CUSTOMER WHERE customer_id = p_customer_id;
+        IF v_role IS NULL THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Customer does not exist';
+        END IF;
+        SET v_token = HEX(RANDOM_BYTES(16));
+        INSERT INTO APP_SESSION (connection_id, session_token, customer_id, role)
+        VALUES (CONNECTION_ID(), v_token, p_customer_id, v_role);
+        SET @session_token = v_token;
+    END IF;
 END$$
 
 DELIMITER ;
