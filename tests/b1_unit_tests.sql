@@ -78,7 +78,7 @@ END$$
 DELIMITER ;
 
 SET @tag = CONCAT(RIGHT(UNIX_TIMESTAMP(), 6), FLOOR(10 + RAND() * 90));  -- unique per run
-SET @current_customer_id = NULL, @current_role = NULL;
+SET @session_token = NULL;
 
 -- =====================================================================
 -- Phase 0: tables and starting data
@@ -142,19 +142,30 @@ SET @c2 = (SELECT customer_id FROM CUSTOMER WHERE email = @email2);
 
 CALL t_try(CONCAT('CALL sp_log_in(''', @email1, ''', ''Secret#123'')'), @err);
 CALL t_check('1. log in: right password starts the session',
-             @err IS NULL AND @current_customer_id = @c1 AND @current_role = 'CUSTOMER',
-             COALESCE(@err, CONCAT_WS(' ', 'session =', @current_customer_id, @current_role)));
+             @err IS NULL AND fn_current_customer() = @c1 AND fn_current_role() = 'CUSTOMER',
+             COALESCE(@err, CONCAT_WS(' ', 'session =', fn_current_customer(), fn_current_role())));
+
+-- the old trick: typing the session variables yourself must do nothing
+SET @current_customer_id = @c2, @current_role = 'ADMIN';
+CALL t_check('1. SET @current_role = ADMIN does not change who is logged in',
+             fn_current_customer() = @c1 AND fn_current_role() = 'CUSTOMER',
+             CONCAT_WS(' ', 'session =', fn_current_customer(), fn_current_role()));
+SET @real_token = @session_token;
+SET @session_token = 'FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
+CALL t_check('1. a wrong session token means not logged in',
+             fn_current_customer() IS NULL, NULL);
+SET @session_token = @real_token, @current_customer_id = NULL, @current_role = NULL;
 
 CALL t_try(CONCAT('CALL sp_log_in(''', @email1, ''', ''Wrong#123'')'), @err);
 CALL t_check('1. log in: wrong password refused and session cleared',
-             @err = 'Wrong email or password' AND @current_customer_id IS NULL, @err);
+             @err = 'Wrong email or password' AND fn_current_customer() IS NULL, @err);
 
 CALL t_try('CALL sp_log_in(''nobody@nowhere.com'', ''Secret#123'')', @err);
 CALL t_check('1. log in: unknown email gives the same message', @err = 'Wrong email or password', @err);
 
 CALL t_try('CALL sp_log_in(''admin@ledgercore.pk'', ''Admin#2026'')', @err);
-CALL t_check('1. log in: admin gets role ADMIN', @err IS NULL AND @current_role = 'ADMIN', @err);
-SET @current_customer_id = NULL, @current_role = NULL;
+CALL t_check('1. log in: admin gets role ADMIN', @err IS NULL AND fn_current_role() = 'ADMIN', @err);
+CALL t_try('CALL sp_log_out()', @ignore);
 
 -- =====================================================================
 -- Phase 2: history and balance at a date
@@ -197,7 +208,12 @@ CALL t_check_if(@p2, '2. customer can NOT see another customer''s account',
                 @err = 'You can only see your own accounts', @err);
 CALL t_try(CONCAT('CALL sp_balance_at(', @acc1, ', CURDATE())'), @err);
 CALL t_check_if(@p2, '2. customer CAN see own account', @err IS NULL, @err);
-SET @current_customer_id = NULL, @current_role = NULL;
+SET @current_role = 'ADMIN';                     -- old trick, must not work
+CALL t_try(CONCAT('CALL sp_balance_at(', @acc2, ', CURDATE())'), @err);
+CALL t_check_if(@p2, '2. faking @current_role = ADMIN still can NOT see others',
+                @err = 'You can only see your own accounts', @err);
+SET @current_role = NULL;
+CALL t_try('CALL sp_log_out()', @ignore);
 
 -- =====================================================================
 -- Phase 3: roles and views
@@ -209,8 +225,8 @@ CALL t_check_if(@p3, '3. logins ledger_customer and ledger_admin exist',
 
 SET @tbl_grants = (SELECT COUNT(*) FROM mysql.tables_priv
                    WHERE User = 'ledger_customer_role' AND Db = 'ledgercore'
-                     AND Table_name NOT IN ('v_my_accounts', 'v_my_ledger'));
-CALL t_check_if(@p3, '3. customer role has no rights on real tables', @tbl_grants = 0,
+                     AND UPPER(Table_name) NOT IN ('V_MY_ACCOUNTS', 'V_MY_LEDGER', 'BANK', 'ACCOUNT_TYPE'));
+CALL t_check_if(@p3, '3. customer role has no rights on private tables', @tbl_grants = 0,
                 CONCAT('table grants = ', @tbl_grants));
 
 CALL t_try(CONCAT('CALL sp_log_in(''', @email1, ''', ''Secret#123'')'), @err);
@@ -218,7 +234,7 @@ CALL t_try('SET @mine = (SELECT COUNT(*) FROM v_my_accounts)', @err);
 CALL t_try(CONCAT('SET @others = (SELECT COUNT(*) FROM v_my_accounts WHERE account_id = ', @acc2, ')'), @err);
 CALL t_check_if(@p3, '3. v_my_accounts shows only my accounts', @mine >= 1 AND @others = 0,
                 CONCAT_WS(' ', 'mine =', @mine, 'others =', @others));
-SET @current_customer_id = NULL, @current_role = NULL;
+CALL t_try('CALL sp_log_out()', @ignore);
 
 -- =====================================================================
 -- Results

@@ -6,7 +6,9 @@
 --
 --   1. Two MySQL roles
 --        ledger_customer_role : may only CALL customer procedures and
---                               SELECT from the v_my_ views. No tables.
+--                               SELECT from the v_my_ views, plus the
+--                               two public lists BANK and ACCOUNT_TYPE.
+--                               No other tables.
 --        ledger_admin_role    : may CALL every procedure and SELECT
 --                               every table and view.
 --   2. Two MySQL logins the app (or Workbench) connects with
@@ -67,9 +69,12 @@ SET DEFAULT ROLE ALL TO 'ledger_customer'@'localhost', 'ledger_admin'@'localhost
 GRANT SELECT  ON ledgercore.* TO 'ledger_admin_role';
 GRANT EXECUTE ON ledgercore.* TO 'ledger_admin_role';
 
--- Customer: only the two views
+-- Customer: the two views, and the two public lists the app shows
+-- in drop-downs (bank names, account types). No private data in them.
 GRANT SELECT ON ledgercore.v_my_accounts TO 'ledger_customer_role';
 GRANT SELECT ON ledgercore.v_my_ledger   TO 'ledger_customer_role';
+GRANT SELECT ON ledgercore.BANK          TO 'ledger_customer_role';
+GRANT SELECT ON ledgercore.ACCOUNT_TYPE  TO 'ledger_customer_role';
 
 -- Customer: only these procedures (granted one by one, if they exist)
 DROP PROCEDURE IF EXISTS tmp_grant_customer_procs;
@@ -88,7 +93,9 @@ BEGIN
                                'sp_deposit', 'sp_withdraw',
                                'sp_transfer_intra', 'sp_transfer_inter',
                                'sp_account_history', 'sp_balance_at',
-                               'sp_generate_statement');
+                               'sp_generate_statement',
+                               'sp_find_account', 'sp_my_activity',
+                               'sp_mark_activity_seen');
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_done = TRUE;
 
     OPEN c;
