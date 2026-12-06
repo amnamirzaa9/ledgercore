@@ -32,8 +32,6 @@ BEGIN
     END IF;
 
     IF p_amount IS NULL OR p_amount <= 0 THEN
-
-    IF p_amount IS NULL OR p_amount <= 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount must be more than 0';
     END IF;
 
