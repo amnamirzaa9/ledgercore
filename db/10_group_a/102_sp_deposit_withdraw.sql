@@ -27,10 +27,6 @@ BEGIN
     DECLARE v_txn_id  BIGINT;
     DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 
-    IF NOT COALESCE(fn_can_see_account(p_account_id), FALSE) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'You can only use your own accounts';
-    END IF;
-
     IF p_amount IS NULL OR p_amount <= 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount must be more than 0';
     END IF;
