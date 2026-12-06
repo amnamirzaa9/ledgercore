@@ -23,10 +23,28 @@ CREATE PROCEDURE sp_deposit(
 BEGIN
     DECLARE v_bank_id INT DEFAULT NULL;
     DECLARE v_kind    VARCHAR(10) DEFAULT NULL;
+    DECLARE v_status  VARCHAR(10) DEFAULT NULL;
     DECLARE v_cash    INT DEFAULT NULL;
     DECLARE v_txn_id  BIGINT;
+    DECLARE v_role VARCHAR(10);
+    DECLARE v_login VARCHAR(64);
+    DECLARE v_dummy INT;
     DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 
+    SET v_role = fn_current_role();
+    SET v_login = USER();
+
+    IF v_role = 'CUSTOMER' THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Customers must submit a deposit request';
+    ELSEIF v_role = 'ADMIN' THEN
+        SET v_role = 'ADMIN';
+    ELSEIF v_role IS NULL AND v_login IN ('root@localhost','root@127.0.0.1','ledger_dev@localhost') THEN
+        SET v_role = NULL;
+    ELSE
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Invalid or unauthenticated session role';
+    END IF;
 
     IF NOT COALESCE(fn_can_see_account(p_account_id), FALSE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'You can only use your own accounts';
@@ -37,20 +55,32 @@ BEGIN
 
     SELECT bank_id, account_kind INTO v_bank_id, v_kind
     FROM ACCOUNT WHERE account_id = p_account_id;
-
     IF v_bank_id IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Account does not exist';
     END IF;
     IF v_kind <> 'CUSTOMER' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Deposits are only for customer accounts';
     END IF;
-
     SET v_cash = fn_bank_account(v_bank_id, 'CASH');
     IF v_cash IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Bank has no CASH account';
     END IF;
 
     START TRANSACTION;
+    IF v_cash < p_account_id THEN
+        SELECT account_id INTO v_dummy FROM ACCOUNT WHERE account_id = v_cash FOR UPDATE;
+        SELECT bank_id, account_kind, status
+          INTO v_bank_id, v_kind, v_status
+        FROM ACCOUNT WHERE account_id = p_account_id FOR UPDATE;
+    ELSE
+        SELECT bank_id, account_kind, status
+          INTO v_bank_id, v_kind, v_status
+        FROM ACCOUNT WHERE account_id = p_account_id FOR UPDATE;
+        SELECT account_id INTO v_dummy FROM ACCOUNT WHERE account_id = v_cash FOR UPDATE;
+    END IF;
+    IF v_status <> 'ACTIVE' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Account is not ACTIVE: deposit blocked';
+    END IF;
     CALL sp_post_entries('DEPOSIT', v_cash, p_account_id, p_amount, p_key, v_txn_id);
     COMMIT;
 
@@ -74,7 +104,24 @@ BEGIN
     DECLARE v_old_id     BIGINT DEFAULT NULL;
     DECLARE v_dummy      INT;
     DECLARE v_txn_id     BIGINT;
+    DECLARE v_role       VARCHAR(10);
+    DECLARE v_login      VARCHAR(64);
     DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+
+    SET v_role = fn_current_role();
+    SET v_login = USER();
+
+    IF v_role = 'CUSTOMER' THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Customers must submit a withdrawal request';
+    ELSEIF v_role = 'ADMIN' THEN
+        SET v_role = 'ADMIN';
+    ELSEIF v_role IS NULL AND v_login IN ('root@localhost','root@127.0.0.1','ledger_dev@localhost') THEN
+        SET v_role = NULL;
+    ELSE
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Invalid or unauthenticated session role';
+    END IF;
 
     IF p_amount IS NULL OR p_amount <= 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount must be more than 0';

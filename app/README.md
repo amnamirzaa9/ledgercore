@@ -9,6 +9,7 @@ The Streamlit interface calls LedgerCore stored procedures for money movement an
 | Home dashboard, balances, notifications, recent activity | Overview and latest transactions |
 | Send money within the same bank or to another bank | Cash desk deposits and withdrawals |
 | View accounts and open savings/current accounts | Search accounts; freeze or close customer accounts |
+| Submit deposit, withdrawal, closure and unfreeze requests | Review pending request workflow |
 | Activity feed, date-range history, and balance-at-date | Run settlement and refund failed inter-bank transfers |
 | Generate and print account statements | Run reconciliation and review past runs |
 | Sign up and log in | View and run scheduled payments |
@@ -56,6 +57,7 @@ These are coursework credentials only. The sample loader does not reset a custom
 | Customer statement | `sp_generate_statement` (header and line result sets) |
 | Admin cash desk | `sp_find_account`, `sp_deposit`, `sp_withdraw` |
 | Admin account management | `ACCOUNT`, `sp_freeze_account`, `sp_close_account` |
+| Customer/approved account-change and cash requests | `ACCOUNT_REQUEST`, `v_my_account_requests`, submit/review procedures |
 | Admin settlement and refund | `sp_run_settlement`, `sp_fail_transfer` |
 | Admin reconciliation | `sp_run_reconciliation`, `RECON_RUN`, `RECON_DISCREPANCY` |
 | Scheduled payments | `SCHEDULED_PAYMENT`, `sp_run_scheduled_payments` |

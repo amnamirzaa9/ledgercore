@@ -55,6 +55,11 @@ Open and run these SQL files one at a time, in this order:
    - `209_sp_run_reconciliation.sql`
 8. Optionally run [`db/20_group_b/299_security_roles.sql`](db/20_group_b/299_security_roles.sql) last. It creates the views used by the app and the default least-privilege app roles/logins. **It drops and recreates the server-level MySQL users and roles named `ledger_customer`, `ledger_admin`, `ledger_customer_role`, and `ledger_admin_role`; inspect the target server and obtain authorization before running it.**
 
+For an existing database that already has the base implementation, run the workflow upgrade after the canonical procedures and then rerun `299_security_roles.sql`:
+
+9. [`db/20_group_b/210_workflow_requests.sql`](db/20_group_b/210_workflow_requests.sql) — creates request workflow objects and procedures.
+10. Rerun [`db/20_group_b/299_security_roles.sql`](db/20_group_b/299_security_roles.sql) — grants request procedures/views to the customer role and keeps direct cash posting/admin procedures least-privileged.
+
 The numbered files within Group A and Group B have dependencies; do not run the folders in arbitrary order. A successful SQL editor execution is not by itself verification—check the output and objects in Workbench.
 
 The starting admin login is `admin@ledgercore.pk` / `Admin#2026`. The database logins created by the optional security script use the demo passwords documented in that SQL file. Change or replace all demo credentials before any use beyond a local class demo.

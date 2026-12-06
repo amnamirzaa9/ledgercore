@@ -44,6 +44,21 @@ The password scheme is coursework-grade, not suitable for production authenticat
 
 `STATEMENT`, `STATEMENT_LINE`, `RECON_RUN`, and `RECON_DISCREPANCY` are created by `203_create_reporting_tables.sql`. Statements and reconciliation runs are persistent records; they are not removed by an outer rollback.
 
+## Workflow requests
+
+`210_workflow_requests.sql` adds `ACCOUNT_REQUEST` and `v_my_account_requests`. Customers may submit deposit, withdrawal, closure, and unfreeze requests. Customers may freeze only their own account. They cannot approve requests or directly call admin cash posting procedures.
+
+| Routine | Implemented behavior |
+|---|---|
+| `sp_submit_deposit_request` | Creates PENDING deposit request; no ledger posting |
+| `sp_submit_withdrawal_request` | Validates account ownership/status/balance and creates PENDING request |
+| `sp_request_account_closure` | Creates PENDING closure request only for an eligible zero-balance account |
+| `sp_request_account_unfreeze` | Creates PENDING unfreeze request for a FROZEN own account |
+| `sp_cancel_account_request` | Lets the submitting customer cancel only a PENDING own request |
+| `sp_review_account_request` | Admin-only approval/rejection; approval posts cash movements once or changes account status once |
+
+Approval is idempotent by request ID and request status. Rejection remains auditable. Cash approval uses the canonical `sp_post_entries` path and therefore preserves balanced debit/credit entries.
+
 ## Data invariants
 
 - Every normal posted transaction has at least one debit and one credit, with equal totals.

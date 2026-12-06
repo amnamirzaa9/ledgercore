@@ -60,6 +60,7 @@ P_STATEMENT = "🧾  Statement"
 P_A_OVERVIEW = "📊  Overview"
 P_A_CASH = "💵  Cash desk"
 P_A_ACCOUNTS = "👥  Accounts"
+P_A_REQUESTS = "📋  Request review"
 P_A_SETTLE = "🔁  Settlement"
 P_A_RECON = "✅  Reconciliation"
 P_A_SCHED = "⏰  Scheduled payments"
@@ -897,6 +898,84 @@ def page_accounts(user):
             notify(f"New account opened at {bank}", "🎉")
             st.rerun()
 
+    section("Request cash or account changes")
+    request_tabs = st.tabs(["Cash requests", "Freeze / closure"])
+    with request_tabs[0]:
+        account = pick_account("Account", "request_cash_account", active_only=True)
+        if account:
+            c1, c2 = st.columns(2)
+            with c1:
+                with st.form("deposit_request_form", clear_on_submit=True):
+                    amount = st.number_input("Deposit amount (Rs)", min_value=0.0, step=500.0,
+                                             format="%.2f", key="deposit_request_amount")
+                    submitted_deposit = st.form_submit_button("Submit deposit request", type="primary")
+                if submitted_deposit:
+                    amt = to_amount(amount)
+                    if amt <= 0:
+                        st.warning("Enter an amount more than 0.")
+                    elif run("sp_submit_deposit_request", account["account_id"], amt,
+                             form_key("deposit_request")) is not None:
+                        renew_key("deposit_request")
+                        notify("Deposit request submitted for admin review", "💵")
+                        st.rerun()
+            with c2:
+                with st.form("withdraw_request_form", clear_on_submit=True):
+                    amount = st.number_input("Withdrawal amount (Rs)", min_value=0.0, step=500.0,
+                                             format="%.2f", key="withdraw_request_amount")
+                    st.caption("Submitting a request does not reserve funds. Available funds are checked again when an administrator approves it.")
+                    submitted_withdraw = st.form_submit_button("Submit withdrawal request", type="primary")
+                if submitted_withdraw:
+                    amt = to_amount(amount)
+                    if amt <= 0:
+                        st.warning("Enter an amount more than 0.")
+                    elif run("sp_submit_withdrawal_request", account["account_id"], amt,
+                             form_key("withdraw_request")) is not None:
+                        renew_key("withdraw_request")
+                        notify("Withdrawal request submitted for admin review", "💸")
+                        st.rerun()
+
+    with request_tabs[1]:
+        account = pick_account("Account", "request_account_action", active_only=False)
+        if account:
+            c1, c2, c3 = st.columns(3)
+            if c1.button("Freeze this account", key="customer_freeze", type="primary"):
+                if run("sp_freeze_account", account["account_id"]) is not None:
+                    notify("Account frozen", "❄️")
+                    st.rerun()
+            if c2.button("Request unfreezing", key="customer_unfreeze"):
+                if run("sp_request_account_unfreeze", account["account_id"],
+                       form_key("unfreeze_request")) is not None:
+                    renew_key("unfreeze_request")
+                    notify("Unfreeze request submitted", "🔓")
+                    st.rerun()
+            if c3.button("Request closure", key="customer_close"):
+                if run("sp_request_account_closure", account["account_id"],
+                       form_key("close_request")) is not None:
+                    renew_key("close_request")
+                    notify("Closure request submitted", "🗂️")
+                    st.rerun()
+
+    section("My submitted requests")
+    requests = read("""
+        SELECT request_id, request_type, amount, status, reason, requested_at, reviewed_at,
+               account_number
+        FROM v_my_account_requests
+        WHERE customer_id = fn_current_customer()
+        ORDER BY requested_at DESC, request_id DESC
+        LIMIT 50""")
+    if requests:
+        table(requests, labels={"request_id": "Request #", "account_number": "Account"})
+        with st.form("cancel_request_form"):
+            request_id = st.number_input("Pending request # to cancel", min_value=1, step=1,
+                                         key="cancel_request_id")
+            cancel_requested = st.form_submit_button("Cancel pending request", type="secondary")
+        if cancel_requested:
+            if run("sp_cancel_account_request", int(request_id)) is not None:
+                notify("Request cancelled", "🗂️")
+                st.rerun()
+    elif requests is not None:
+        empty("📋", "No requests submitted yet.")
+
 
 def page_activity(user):
     page_title("Activity", "Every rupee in and out of your accounts.")
@@ -1177,6 +1256,60 @@ def admin_accounts(user):
             st.rerun()
 
 
+def admin_requests(user):
+    page_title("Request review", "Review customer cash and account-change requests.")
+    pending = read("""
+        SELECT r.request_id, r.requested_at, r.customer_id, c.full_name AS customer,
+               r.account_id, a.account_number, r.request_type, r.amount, r.status, r.reason
+        FROM ACCOUNT_REQUEST r
+        JOIN CUSTOMER c ON c.customer_id = r.customer_id
+        JOIN ACCOUNT a ON a.account_id = r.account_id
+        WHERE r.status = 'PENDING'
+        ORDER BY r.requested_at, r.request_id""")
+    if pending is None:
+        return
+
+    stat("Pending requests", f"{len(pending)}", "📋")
+    if pending:
+        table(pending, labels={"request_id": "Request #", "account_number": "Account"})
+    else:
+        empty("✅", "No requests are waiting for review.")
+
+    section("Approve or reject")
+    with st.form("request_review_form"):
+        c1, c2 = st.columns(2)
+        request_id = c1.number_input("Request #", min_value=1, step=1)
+        action = c2.radio("Decision", ["Approve", "Reject"], horizontal=True)
+        reason = st.text_input("Reason (required when rejecting)")
+        submitted = st.form_submit_button("Submit decision", type="primary")
+    if submitted:
+        if action == "Reject" and not reason.strip():
+            st.warning("Enter a rejection reason.")
+        else:
+            res = run("sp_review_account_request", int(request_id),
+                      action.upper(), reason.strip() if reason.strip() else None)
+            if res is not None:
+                renew_key("request_review")
+                notify(f"Request #{int(request_id)} {action.lower()}d", "✅")
+                st.rerun()
+
+    section("Recent request history")
+    history = read("""
+        SELECT r.request_id, r.request_type, r.amount, r.status, r.reason,
+               r.requested_at, r.reviewed_at, r.txn_id,
+               c.full_name AS customer, a.account_number
+        FROM ACCOUNT_REQUEST r
+        JOIN CUSTOMER c ON c.customer_id = r.customer_id
+        JOIN ACCOUNT a ON a.account_id = r.account_id
+        WHERE r.status <> 'PENDING'
+        ORDER BY r.requested_at DESC, r.request_id DESC
+        LIMIT 50""")
+    if history:
+        table(history, labels={"request_id": "Request #", "account_number": "Account"})
+    elif history is not None:
+        empty("📋", "No reviewed requests yet.")
+
+
 def admin_settlement(user):
     page_title("Inter-bank settlement", "Move waiting transfers bank to bank and credit the receivers.")
     pending = read("""
@@ -1310,6 +1443,7 @@ ADMIN_PAGES = {
     P_A_OVERVIEW: admin_overview,
     P_A_CASH: admin_cash,
     P_A_ACCOUNTS: admin_accounts,
+    P_A_REQUESTS: admin_requests,
     P_A_SETTLE: admin_settlement,
     P_A_RECON: admin_reconciliation,
     P_A_SCHED: admin_scheduled,

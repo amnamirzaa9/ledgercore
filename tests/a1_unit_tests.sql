@@ -325,6 +325,50 @@ CALL t_check('settlement: running it again posts nothing new',
              @n_after = @n_before, CONCAT_WS(' ', 'before =', @n_before, 'after =', @n_after));
 
 -- =====================================================================
+-- 3b. sp_transfer_inter idempotency replay
+-- =====================================================================
+SET @k_inter_replay = CONCAT('A1T-', @tag, '-inter-replay');
+SET @sara_no = (SELECT account_number FROM ACCOUNT WHERE account_id = @sara);
+CALL sp_transfer_inter(@ali, @bank2, @sara_no, 75.00, @k_inter_replay);
+SET @inter_replay_txn = (
+    SELECT txn_id FROM TRANSACTIONS WHERE idempotency_key = @k_inter_replay
+);
+SET @inter_replay_count = (
+    SELECT COUNT(*) FROM TRANSACTIONS WHERE idempotency_key = @k_inter_replay
+);
+SET @inter_replay_lines = (
+    SELECT COUNT(*) FROM LEDGER_ENTRY WHERE txn_id = @inter_replay_txn
+);
+
+CALL sp_transfer_inter(@ali, @bank2, @sara_no, 75.00, @k_inter_replay);
+CALL t_check('inter_transfer: identical replay returns original without duplicate transaction',
+             @inter_replay_count = 1
+             AND (SELECT COUNT(*) FROM TRANSACTIONS WHERE idempotency_key = @k_inter_replay) = 1
+             AND (SELECT COUNT(*) FROM LEDGER_ENTRY WHERE txn_id = @inter_replay_txn) = @inter_replay_lines,
+             CONCAT('txn = ', @inter_replay_txn, '; lines = ', @inter_replay_lines));
+
+CALL t_try(
+    'CALL sp_transfer_inter(@ali, @bank2, ''NOPE-DIFF-DEST'', 75.00, @k_inter_replay)',
+    @err);
+CALL t_check('inter_transfer: replay with different destination is rejected',
+             @err LIKE '%different destination%',
+             @err);
+
+CALL t_try(
+    'CALL sp_transfer_inter(@ali, @bank2, @sara_no, 76.00, @k_inter_replay)',
+    @err);
+CALL t_check('inter_transfer: replay with different amount is rejected',
+             @err LIKE '%different amount%',
+             @err);
+
+CALL t_try(
+    'CALL sp_transfer_inter(@bilal, @bank2, @sara_no, 75.00, @k_inter_replay)',
+    @err);
+CALL t_check('inter_transfer: replay with different sender is rejected',
+             @err LIKE '%different sender%',
+             @err);
+
+-- =====================================================================
 -- 4. Whole ledger
 -- =====================================================================
 SET @bad = (SELECT COUNT(*) FROM (
