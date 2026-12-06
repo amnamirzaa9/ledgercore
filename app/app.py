@@ -29,7 +29,7 @@ import db
 
 st.set_page_config(page_title="LedgerCore Bank", page_icon="🏦", layout="wide")
 
-# MySQL logins made by B1's 206_security_roles.sql. Can be changed on the
+# MySQL logins made by B1's 299_security_roles.sql. Can be changed on the
 # login page ("Database settings") or in .streamlit/secrets.toml.
 DEFAULT_SETTINGS = {
     "host": "localhost",
@@ -629,7 +629,7 @@ def sign_up(full_name, email, phone, password, password_again):
 def settings_box():
     s = settings()
     with st.expander("⚙️ Database settings (for developers)"):
-        st.caption("The MySQL logins the app uses. Before B1's 206_security_roles.sql "
+        st.caption("The MySQL logins the app uses. Before B1's 299_security_roles.sql "
                    "is loaded, put root for both.")
         for field, label in SETTING_LABELS.items():
             widget_key = f"cfg_{field}"

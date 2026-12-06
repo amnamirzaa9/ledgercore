@@ -23,7 +23,7 @@
 --   state: 'Completed', 'On its way', 'Delivered', 'Failed, refunded'
 --
 -- B1: please add 'sp_my_activity' and 'sp_mark_activity_seen' to the
--- customer procedure list in 206_security_roles.sql.
+-- customer procedure list in 299_security_roles.sql.
 -- =====================================================================
 USE ledgercore;
 

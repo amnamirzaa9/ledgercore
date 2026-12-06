@@ -18,7 +18,7 @@
 --   Example: CALL sp_find_account('1234567890123456');
 --
 --   B1: please add 'sp_find_account' to the customer procedure list
---   in 206_security_roles.sql so the app can call it.
+--   in 299_security_roles.sql so the app can call it.
 -- =====================================================================
 USE ledgercore;
 
