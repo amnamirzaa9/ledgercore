@@ -10,7 +10,7 @@ All posted money movements use the database procedures and double-entry ledger. 
 
 - MySQL 8.0.16 or newer (the schema uses enforced `CHECK` constraints and MySQL 8 collations)
 - MySQL Workbench, or another MySQL client that supports stored routines and changing the SQL delimiter
-- Python 3 and pip for the Streamlit app. The repository does not currently pin a tested Python version.
+- Python 3.10+ and pip for the Streamlit app (tested with Python 3.13, Streamlit 1.46.0 and 1.68.0)
 
 ## Repository map
 
@@ -53,12 +53,10 @@ Open and run these SQL files one at a time, in this order:
    - `207_sp_open_account.sql`
    - `208_sp_generate_statement.sql`
    - `209_sp_run_reconciliation.sql`
-8. Optionally run [`db/20_group_b/299_security_roles.sql`](db/20_group_b/299_security_roles.sql) last. It creates the views used by the app and the default least-privilege app roles/logins. **It drops and recreates the server-level MySQL users and roles named `ledger_customer`, `ledger_admin`, `ledger_customer_role`, and `ledger_admin_role`; inspect the target server and obtain authorization before running it.**
+8. [`db/20_group_b/210_workflow_requests.sql`](db/20_group_b/210_workflow_requests.sql) — creates the account-request table, view, and request procedures used by the customer and admin screens. It is safe to rerun on an existing LedgerCore database.
+9. [`db/20_group_b/299_security_roles.sql`](db/20_group_b/299_security_roles.sql) — run last. It creates the app views and least-privilege roles/logins, then grants access to the objects that exist. It preserves existing MySQL users, roles, and passwords while resetting and reapplying role privileges.
 
-For an existing database that already has the base implementation, run the workflow upgrade after the canonical procedures and then rerun `299_security_roles.sql`:
-
-9. [`db/20_group_b/210_workflow_requests.sql`](db/20_group_b/210_workflow_requests.sql) — creates request workflow objects and procedures.
-10. Rerun [`db/20_group_b/299_security_roles.sql`](db/20_group_b/299_security_roles.sql) — grants request procedures/views to the customer role and keeps direct cash posting/admin procedures least-privileged.
+For an existing database that already has the base implementation, run only steps 8 and 9, in that order. Do not rerun the earlier schema-creation scripts just to add the request workflow.
 
 The numbered files within Group A and Group B have dependencies; do not run the folders in arbitrary order. A successful SQL editor execution is not by itself verification—check the output and objects in Workbench.
 
@@ -66,7 +64,18 @@ The starting admin login is `admin@ledgercore.pk` / `Admin#2026`. The database l
 
 ## Run the application
 
-See [`app/README.md`](app/README.md) for Windows PowerShell setup, configuration, customer/admin features, and login details.
+Quick start, from the repository root:
+
+```powershell
+Set-Location .\app
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+The UI implements the LedgerCore Figma designs: a customer portal and an admin console. See [`app/README.md`](app/README.md) for macOS/Linux commands, configuration, the screen-to-procedure mapping, demo logins, troubleshooting and tests.
+
+> `299_security_roles.sql` tolerates missing grants on a brand-new MySQL server. See [`docs/ui_backend_dependencies.md`](docs/ui_backend_dependencies.md) for backend limitations still reflected in the UI.
 
 ## Test and demo workflows
 
@@ -91,5 +100,6 @@ The sample loader uses fictional `.invalid` email addresses and the demo-only cu
 ## Further documentation
 
 - [`docs/contract.md`](docs/contract.md) — implemented stored-procedure and ledger contract
+- [`docs/ui_backend_dependencies.md`](docs/ui_backend_dependencies.md) — UI features that need backend support, and backend issues found during UI testing
 - [`db/00_shared/README.md`](db/00_shared/README.md), [`db/10_group_a/README.md`](db/10_group_a/README.md), and [`db/20_group_b/README.md`](db/20_group_b/README.md) — group-level SQL notes
 - [`docs/github_setup.md`](docs/github_setup.md) — repository collaboration workflow

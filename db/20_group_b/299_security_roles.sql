@@ -75,10 +75,22 @@ GRANT 'ledger_customer_role' TO 'ledger_customer'@'localhost';
 GRANT 'ledger_admin_role'    TO 'ledger_admin'@'localhost';
 SET DEFAULT ROLE ALL TO 'ledger_customer'@'localhost', 'ledger_admin'@'localhost';
 
-REVOKE ALL PRIVILEGES ON ledgercore.* FROM 'ledger_customer_role';
-REVOKE ALL PRIVILEGES ON ledgercore.* FROM 'ledger_admin_role';
-REVOKE ALL PRIVILEGES ON ledgercore.CUSTOMER FROM 'ledger_admin_role';
-REVOKE ALL PRIVILEGES ON ledgercore.APP_SESSION FROM 'ledger_admin_role';
+-- Missing grants are expected on a new install. Ignore only the MySQL
+-- errors raised when a matching privilege does not exist.
+DROP PROCEDURE IF EXISTS tmp_revoke_role_schema;
+DELIMITER $$
+CREATE PROCEDURE tmp_revoke_role_schema()
+BEGIN
+    DECLARE CONTINUE HANDLER FOR 1141, 1147, 1403 BEGIN END;
+
+    REVOKE ALL PRIVILEGES ON ledgercore.* FROM 'ledger_customer_role';
+    REVOKE ALL PRIVILEGES ON ledgercore.* FROM 'ledger_admin_role';
+    REVOKE ALL PRIVILEGES ON ledgercore.CUSTOMER FROM 'ledger_admin_role';
+    REVOKE ALL PRIVILEGES ON ledgercore.APP_SESSION FROM 'ledger_admin_role';
+END$$
+DELIMITER ;
+CALL tmp_revoke_role_schema();
+DROP PROCEDURE tmp_revoke_role_schema;
 
 -- Remove stale object-level privileges held by the customer role before
 -- adding the new allowlist. Individual object grants are not covered by a
@@ -101,9 +113,12 @@ BEGIN
         IF v_done THEN LEAVE revoke_loop; END IF;
         SET @sql = CONCAT('REVOKE ALL PRIVILEGES ON ledgercore.', v_name,
                           ' FROM ''ledger_customer_role''');
-        PREPARE s FROM @sql;
-        EXECUTE s;
-        DEALLOCATE PREPARE s;
+        BEGIN
+            DECLARE CONTINUE HANDLER FOR 1141, 1147, 1403 BEGIN END;
+            PREPARE s FROM @sql;
+            EXECUTE s;
+            DEALLOCATE PREPARE s;
+        END;
     END LOOP;
     CLOSE c;
 END$$
@@ -216,9 +231,12 @@ BEGIN
         IF v_done THEN LEAVE revoke_loop; END IF;
         SET @sql = CONCAT('REVOKE EXECUTE ON PROCEDURE ledgercore.', v_name,
                           ' FROM ''ledger_customer_role''');
-        PREPARE s FROM @sql;
-        EXECUTE s;
-        DEALLOCATE PREPARE s;
+        BEGIN
+            DECLARE CONTINUE HANDLER FOR 1141, 1147, 1403 BEGIN END;
+            PREPARE s FROM @sql;
+            EXECUTE s;
+            DEALLOCATE PREPARE s;
+        END;
     END LOOP;
     CLOSE c;
 END$$
