@@ -1,3 +1,4 @@
+
 USE ledgercore;
 
 DROP PROCEDURE IF EXISTS sp_open_account;
@@ -22,14 +23,22 @@ BEGIN
     DECLARE v_i INT DEFAULT 0;
     DECLARE v_exists INT DEFAULT 0;
 
-        -- Verify account creation permissions
+    -- 1. Verify account creation permissions
     IF NOT COALESCE(
         (
-            fn_current_role() = 'ADMIN'
+            CONVERT(fn_current_role() USING utf8mb4)
+                COLLATE utf8mb4_0900_ai_ci =
+            _utf8mb4'ADMIN' COLLATE utf8mb4_0900_ai_ci
+
             OR p_customer_id = fn_current_customer()
+
             OR (
                 fn_current_role() IS NULL
-                AND SUBSTRING_INDEX(USER(), '@', 1) <> 'ledger_customer'
+                AND CONVERT(
+                    SUBSTRING_INDEX(USER(), '@', 1)
+                    USING utf8mb4
+                ) COLLATE utf8mb4_0900_ai_ci <>
+                _utf8mb4'ledger_customer' COLLATE utf8mb4_0900_ai_ci
             )
         ),
         FALSE
@@ -38,7 +47,7 @@ BEGIN
         SET MESSAGE_TEXT = 'You can only open accounts for yourself';
     END IF;
 
-    -- 1. Validate customer
+    -- 2. Validate customer
     SELECT COUNT(*)
     INTO v_customer_count
     FROM CUSTOMER
@@ -49,7 +58,7 @@ BEGIN
         SET MESSAGE_TEXT = 'Customer does not exist';
     END IF;
 
-    -- 2. Validate bank
+    -- 3. Validate bank
     SELECT COUNT(*)
     INTO v_bank_count
     FROM BANK
@@ -60,7 +69,7 @@ BEGIN
         SET MESSAGE_TEXT = 'Bank does not exist';
     END IF;
 
-        -- 3. Validate account type
+    -- 4. Validate account type
     SELECT COUNT(*)
     INTO v_type_count
     FROM ACCOUNT_TYPE
@@ -71,18 +80,20 @@ BEGIN
         SET MESSAGE_TEXT = 'Account type does not exist';
     END IF;
 
-    -- Prevent customers from opening SYSTEM accounts
+    -- 5. Prevent customers from opening SYSTEM accounts
     IF EXISTS (
         SELECT 1
         FROM ACCOUNT_TYPE
         WHERE account_type_id = p_account_type_id
-          AND type_name = 'SYSTEM'
+          AND CONVERT(type_name USING utf8mb4)
+              COLLATE utf8mb4_0900_ai_ci =
+              _utf8mb4'SYSTEM' COLLATE utf8mb4_0900_ai_ci
     ) THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Customers cannot open a SYSTEM account';
     END IF;
 
-    -- 4. Generate a unique LCAN-16 account number
+    -- 6. Generate a unique 16-digit account number
     SET v_exists = 1;
 
     WHILE v_exists > 0 DO
@@ -126,7 +137,7 @@ BEGIN
             v_check_digit
         );
 
-        -- Check whether this number already exists
+        -- Check whether this account number already exists
         SELECT COUNT(*)
         INTO v_exists
         FROM ACCOUNT
@@ -134,7 +145,7 @@ BEGIN
 
     END WHILE;
 
-    -- 5. Create the customer account
+    -- 7. Create customer account
     INSERT INTO ACCOUNT (
         customer_id,
         bank_id,
@@ -156,7 +167,7 @@ BEGIN
         CURRENT_TIMESTAMP
     );
 
-    -- 6. Return the created account details
+    -- 8. Return created account details
     SELECT
         LAST_INSERT_ID() AS account_id,
         v_account_number AS account_number,

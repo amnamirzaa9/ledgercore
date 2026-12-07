@@ -1,0 +1,57 @@
+"""Database and application configuration.
+
+Values come from (lowest to highest priority):
+  1. DEFAULT_SETTINGS below - the demo MySQL logins created by
+     db/20_group_b/299_security_roles.sql (coursework only)
+  2. app/.streamlit/secrets.toml  [mysql] section (git-ignored)
+  3. Values typed into the developer panel on the login page
+     (only shown when [app] developer_mode = true)
+"""
+
+import streamlit as st
+
+DEFAULT_SETTINGS = {
+    "host": "localhost",
+    "port": "3306",
+    "database": "ledgercore",
+    "customer_user": "ledger_customer",
+    "customer_password": "Customer#2026",
+    "admin_user": "ledger_admin",
+    "admin_password": "Admin#2026",
+}
+
+SETTING_LABELS = {
+    "host": "Host",
+    "port": "Port",
+    "database": "Database",
+    "customer_user": "Customer MySQL login",
+    "customer_password": "Customer MySQL password",
+    "admin_user": "Admin MySQL login",
+    "admin_password": "Admin MySQL password",
+}
+
+
+def db_settings():
+    """The MySQL settings for this browser session."""
+    if "db_settings" not in st.session_state:
+        values = dict(DEFAULT_SETTINGS)
+        try:
+            values.update({k: str(v) for k, v in dict(st.secrets["mysql"]).items()})
+        except Exception:
+            pass  # no secrets file: use the defaults
+        st.session_state["db_settings"] = values
+    return st.session_state["db_settings"]
+
+
+def app_flag(name, default=False):
+    """Read a boolean from the [app] section of secrets.toml."""
+    try:
+        return bool(dict(st.secrets["app"]).get(name, default))
+    except Exception:
+        return default
+
+
+def developer_mode():
+    """Shows the database-settings panel and demo-login hint on the login page.
+    Off by default so no connection details appear in the UI."""
+    return app_flag("developer_mode", False)

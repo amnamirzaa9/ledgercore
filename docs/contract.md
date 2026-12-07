@@ -1,117 +1,79 @@
-# LedgerCore — Database Procedure Contract
+# LedgerCore database contract
 
-## 1. Purpose
+This document records the current SQL implementation, rather than a list of pending design decisions. The database targets MySQL 8.0.16 or newer.
 
-This document defines the agreed stored procedure names, inputs, ownership, and responsibilities for the LedgerCore database system.
+## Money movement
 
-All team members must use these procedure names consistently to ensure compatibility between Group A and Group B implementations.
-
-**Database:** MySQL 8.0+
-
-## 2. Group A — Money Movement
-
-| Procedure | Inputs | Owner | Responsibility |
-|---|---|---|---|
-| `sp_post_entries` | type, from, to, amount, key | A1 | Post a transaction with balanced debit and credit entries |
-| `sp_deposit` | account_id, amount, key | A2 | Deposit money into an account |
-| `sp_withdraw` | account_id, amount, key | A2 | Withdraw money while checking balance and daily limit |
-| `sp_transfer_intra` | from_id, to_id, amount, key | A1 | Transfer money between accounts in the same bank |
-| `sp_transfer_inter` | from_id, dest_bank_id, dest_acc_no, amount, key | A2 | Initiate an inter-bank transfer |
-| `sp_run_settlement` | None | A1 | Settle pending inter-bank transfers |
-| `sp_fail_transfer` | txn_id, reason | A2 | Reverse a failed transfer |
-
-## 3. Group B — Customers, Accounts and Reports
-
-### 3.1 Customer Management — B1
-
-| Procedure | Inputs | Responsibility |
+| Routine | Implemented inputs | Behavior |
 |---|---|---|
-| `sp_sign_up` | name, email, phone, password | Register a new customer |
-| `sp_log_in` | email, password | Authenticate a customer and return customer ID and role |
+| `sp_post_entries` | `IN p_txn_type VARCHAR(20), IN p_from_account_id INT, IN p_to_account_id INT, IN p_amount DECIMAL(18,2), IN p_idempotency_key VARCHAR(100), OUT p_txn_id BIGINT` | Canonical posting routine. Writes one transaction, a debit and credit ledger line, and updates both cached account balances. Caller owns the transaction. |
+| `sp_deposit` | `IN p_account_id INT, IN p_amount DECIMAL(18,2), IN p_key VARCHAR(100)` | Posts bank CASH to customer account; manages its own transaction. |
+| `sp_withdraw` | `IN p_account_id INT, IN p_amount DECIMAL(18,2), IN p_key VARCHAR(100)` | Posts customer account to bank CASH; checks balance and the account-type daily limit. |
+| `sp_transfer_intra` | `IN p_from_id INT, IN p_to_id INT, IN p_amount DECIMAL(18,2), IN p_key VARCHAR(100)` | Transfers between customer accounts at the same bank. Manages its own transaction and returns transaction ID, status, and `DONE`/`REPLAYED`. |
+| `sp_transfer_inter` | `IN p_from_id INT, IN p_dest_bank_id INT, IN p_dest_acc_no VARCHAR(30), IN p_amount DECIMAL(18,2), IN p_key VARCHAR(100)` | Debits the sender and credits the source bank's CLEARING account. Creates a pending transfer detail row. |
+| `sp_run_settlement` | No inputs | Processes all pending inter-bank transfers globally. It settles active customer destinations, leaves invalid/inactive destinations pending, and returns settled rows and problem rows in separate result sets. |
+| `sp_fail_transfer` | `IN p_txn_id INT, IN p_reason VARCHAR(255)` | Reverses a pending inter-bank transfer and records the reason. |
+| `sp_run_scheduled_payments` | No inputs | Processes due scheduled payments and advances their next-run time. |
 
-### 3.2 Account Management — B2
+`sp_post_entries` is the only normal money-posting path. `sp_deposit`, `sp_withdraw`, transfer, settlement, reversal, and scheduled-payment routines use it rather than writing transaction/ledger rows or cached balances themselves. A repeated idempotency key with the same transaction details reuses the original transaction; using that key for different details raises an error.
 
-| Procedure / View | Inputs | Responsibility |
+## Customers and sessions
+
+| Routine | Implemented inputs | Behavior |
 |---|---|---|
-| `sp_open_account` | customer_id, bank_id, account_type_id | Open a customer account with a generated account number and check digit |
-| `v_account_balance` | None | Display account balances calculated from ledger entries |
-| `sp_freeze_account` | account_id | Freeze an account |
-| `sp_close_account` | account_id | Close an account only when its balance is zero |
+| `sp_sign_up` | `IN p_full_name VARCHAR(100), IN p_email VARCHAR(150), IN p_phone VARCHAR(20), IN p_password VARCHAR(100)` | Validates and creates a CUSTOMER; returns `customer_id`. |
+| `sp_log_in` | `IN p_email VARCHAR(150), IN p_password VARCHAR(100)` | Verifies the salted `SHA2(salt + password, 256)` value, stores connection-bound session state, and returns customer identity and role. |
+| `sp_log_out` | No inputs | Clears the current connection's app session and returns a message row. |
+| `sp_dev_login_as` | `IN p_customer_id INT` (or `NULL`) | Test/development helper for simulating a logged-in customer. |
+| `fn_can_see_account` | `IN p_account_id INT` → `BOOLEAN` | Enforces account visibility for a logged-in customer; developer logins without an app session are permitted for test use. |
 
-### 3.3 Account History — B1
+The password scheme is coursework-grade, not suitable for production authentication. Login state is stored in `APP_SESSION` and is bound to the current MySQL connection and session token.
 
-| Procedure | Inputs | Responsibility |
+## Accounts, history, and reports
+
+| Routine or view | Implemented interface | Behavior |
 |---|---|---|
-| `sp_account_history` | account_id, from_date, to_date, page | Retrieve paginated account transaction history |
-| `sp_balance_at` | account_id, date | Calculate an account balance at a specified past date |
+| `sp_open_account` | `IN p_customer_id INT, IN p_bank_id INT, IN p_account_type_id INT` | Creates an ACTIVE CUSTOMER account with zero balance and a random 16-digit Luhn-valid account number. Customers cannot open SYSTEM accounts. |
+| `sp_freeze_account` | `IN p_account_id INT` | Freezes an active customer account. |
+| `sp_close_account` | `IN p_account_id INT` | Closes a customer account only when its ledger-derived balance is zero; commits internally. |
+| `v_account_balance` | View | Shows `cached_balance` and `ledger_balance` (credits minus debits), including accounts with no ledger entries. |
+| `sp_account_history` | `IN p_account_id INT, IN p_from_date DATE, IN p_to_date DATE, IN p_page INT` | Returns paginated ledger lines and a separate page-info result set. |
+| `sp_balance_at` | `IN p_account_id INT, IN p_date DATE` | Returns the ledger-derived balance at the end of the requested date. |
+| `sp_generate_statement` | `IN p_account_id INT, IN p_start_date DATE, IN p_end_date DATE` | Persists a statement header and lines with running balances; commits internally and returns header and line result sets. |
+| `sp_run_reconciliation` | No inputs | Persists a reconciliation run, compares total debits/credits and cached/ledger balances, then returns summary and discrepancy result sets. |
 
-### 3.4 Statements — B2
+`STATEMENT`, `STATEMENT_LINE`, `RECON_RUN`, and `RECON_DISCREPANCY` are created by `203_create_reporting_tables.sql`. Statements and reconciliation runs are persistent records; they are not removed by an outer rollback.
 
-| Procedure | Inputs | Responsibility |
-|---|---|---|
-| `sp_generate_statement` | account_id, start, end | Generate an account statement containing opening balance, transaction lines with running balances, and closing balance |
+## Workflow requests
 
-### 3.5 Reconciliation — B2
+`210_workflow_requests.sql` adds `ACCOUNT_REQUEST` and `v_my_account_requests`. Customers may submit deposit, withdrawal, closure, and unfreeze requests. Customers may freeze only their own account. They cannot approve requests or directly call admin cash posting procedures.
 
-| Procedure | Inputs | Responsibility |
-|---|---|---|
-| `sp_run_reconciliation` | None | Check debit-credit equality, compare account balances with ledger-derived balances, and record discrepancies |
-
-## 4. Database Rules
-
-All team members must follow these rules:
-
-1. Every financial transaction must contain at least two ledger entries.
-2. Total debit entries must equal total credit entries.
-3. Customer account balance is calculated as credits minus debits.
-4. Deposits credit the customer account and debit the bank's CASH account.
-5. Ledger entries must never be updated or deleted.
-6. Financial corrections must be performed using reverse ledger entries.
-7. All monetary columns must use `DECIMAL(18,2)`.
-8. All transaction amounts must be greater than zero.
-
-## 5. Fixed Database Values
-
-| Column | Allowed Values |
+| Routine | Implemented behavior |
 |---|---|
-| `CUSTOMER.role` | CUSTOMER, ADMIN |
-| `ACCOUNT.account_kind` | CUSTOMER, CASH, CLEARING |
-| `ACCOUNT.status` | ACTIVE, FROZEN, CLOSED |
-| `TRANSACTIONS.txn_type` | DEPOSIT, WITHDRAWAL, INTRA_TRANSFER, INTER_TRANSFER, SETTLEMENT, REVERSAL |
-| `TRANSACTIONS.status` | PENDING, POSTED, SETTLED, FAILED, REVERSED |
-| `LEDGER_ENTRY.direction` | D (Debit), C (Credit) |
+| `sp_submit_deposit_request` | Creates PENDING deposit request; no ledger posting |
+| `sp_submit_withdrawal_request` | Validates account ownership/status/balance and creates PENDING request |
+| `sp_request_account_closure` | Creates PENDING closure request only for an eligible zero-balance account |
+| `sp_request_account_unfreeze` | Creates PENDING unfreeze request for a FROZEN own account |
+| `sp_cancel_account_request` | Lets the submitting customer cancel only a PENDING own request |
+| `sp_review_account_request` | Admin-only approval/rejection; approval posts cash movements once or changes account status once |
 
-## 6. Group B2 Implementation Notes
+Approval is idempotent by request ID and request status. Rejection remains auditable. Cash approval uses the canonical `sp_post_entries` path and therefore preserves balanced debit/credit entries.
 
-- Account balances displayed by `v_account_balance` must be derived from ledger entries.
-- Account closure is permitted only when the account balance is zero.
-- Statements must calculate opening and closing balances for the requested period.
-- Running balances must be calculated using MySQL window functions (`SUM() OVER`).
-- Reconciliation must compare stored account balances with ledger-derived balances.
-- Reconciliation discrepancies must be saved in `RECON_DISCREPANCY`.
-- Every reconciliation execution must be recorded in `RECON_RUN`.
+## Data invariants
 
-## 7. Schema Extensions and Pending Decisions
+- Every normal posted transaction has at least one debit and one credit, with equal totals.
+- Account balance is credits minus debits. `sp_post_entries` updates the cached `ACCOUNT.balance` together with ledger posting.
+- Customer balances cannot become negative. Bank CASH/CLEARING accounts may have negative balances.
+- `LEDGER_ENTRY` is append-only: triggers reject `UPDATE` and `DELETE`. Corrections use reverse entries.
+- Transaction amounts and ledger-line amounts must be positive `DECIMAL(18,2)` values.
+- Account kinds are `CUSTOMER`, `CASH`, and `CLEARING`; account statuses are `ACTIVE`, `FROZEN`, and `CLOSED`.
+- Transaction types are `DEPOSIT`, `WITHDRAWAL`, `INTRA_TRANSFER`, `INTER_TRANSFER`, `SETTLEMENT`, and `REVERSAL`.
+- Transaction statuses are `PENDING`, `POSTED`, `SETTLED`, `FAILED`, and `REVERSED`.
+- Ledger directions are `D` and `C`.
+- `sp_run_settlement` is global, not scoped to one customer or caller. Call it only when every pending transfer on the database is intended to be processed.
 
-The following items require confirmation before final implementation:
+## SQL ownership and setup
 
-1. **STATEMENT_LINE:** Proposed additional table to persist individual statement transaction lines and their running balances. Requires agreement from both groups because it extends the shared ERD.
-2. **Account Number Generation:** Account number format and check-digit algorithm will be finalized with the team.
-3. **Procedure Data Types:** Exact SQL parameter types and output conventions will be finalized during implementation.
+The base schema is in `db/00_shared/001_core_tables.sql`; the starting banks, account types, system accounts, and admin customer are in `009_starting_data.sql`. The ledger tables and append-only triggers are in `040_a2_transactions_ledger.sql`. Load dependent files in the order documented in the root [README](../README.md).
 
-## 8. Development and Integration Rules
-
-1. Each member works within their assigned folder.
-2. No member directly modifies another member's implementation.
-3. Changes to shared tables require approval from both groups.
-4. All procedures must use the exact agreed names.
-5. Each implementation must be tested before merging.
-6. All changes must be committed through feature branches and pull requests.
-7. SQL files must follow numbered naming conventions.
-
----
-
-**Project:** LedgerCore  
-**Database:** MySQL 8.0+  
-**Documentation:** Database Procedure Contract  
-**Ownership:** Group A and Group B
+`299_security_roles.sql` creates the app views, roles, and MySQL logins. It drops and recreates named server-level accounts/roles; inspect the server and obtain authorization before running it outside an isolated local instance.

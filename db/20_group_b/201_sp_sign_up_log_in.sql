@@ -35,10 +35,9 @@ DROP PROCEDURE IF EXISTS sp_dev_login_as;
 
 -- ---------------------------------------------------------------------
 -- APP_SESSION: who is logged in on which MySQL connection
--- (re-running this file logs everybody out)
+-- (re-running this file preserves existing sessions and procedures are replaced)
 -- ---------------------------------------------------------------------
-DROP TABLE IF EXISTS APP_SESSION;
-CREATE TABLE APP_SESSION (
+CREATE TABLE IF NOT EXISTS APP_SESSION (
     connection_id BIGINT UNSIGNED NOT NULL,
     session_token CHAR(32)        NOT NULL,
     customer_id   INT             NOT NULL,
@@ -93,9 +92,8 @@ END$$
 -- fn_can_see_account(account_id) -> TRUE / FALSE
 --   ADMIN            -> can see every account
 --   CUSTOMER         -> only their own accounts
---   Nobody logged in -> allowed only for developer logins (root etc.),
---                       never for the app login 'ledger_customer'
---                       (made in 299_security_roles.sql)
+--   Nobody logged in -> allowed only for exact trusted developer logins
+--                       (root or ledger_dev), never application logins.
 -- ---------------------------------------------------------------------
 CREATE FUNCTION fn_can_see_account(p_account_id INT)
 RETURNS BOOLEAN
@@ -103,18 +101,24 @@ READS SQL DATA
 BEGIN
     DECLARE v_role  VARCHAR(10) DEFAULT fn_current_role();
     DECLARE v_owner INT DEFAULT NULL;
+    DECLARE v_customer INT DEFAULT fn_current_customer();
+    DECLARE v_login VARCHAR(255) DEFAULT USER();
 
-    IF v_role = 'ADMIN' THEN
+    IF v_role <=> 'ADMIN' THEN
         RETURN TRUE;
     END IF;
 
     IF v_role IS NULL THEN
-        -- USER() = the login that opened this connection
-        RETURN SUBSTRING_INDEX(USER(), '@', 1) <> 'ledger_customer';
+        RETURN v_login IN
+            ('root@localhost', 'root@127.0.0.1', 'ledger_dev@localhost');
+    END IF;
+
+    IF v_role <> 'CUSTOMER' OR v_customer IS NULL THEN
+        RETURN FALSE;
     END IF;
 
     SELECT customer_id INTO v_owner FROM ACCOUNT WHERE account_id = p_account_id;
-    RETURN v_owner IS NOT NULL AND v_owner = fn_current_customer();
+    RETURN v_owner IS NOT NULL AND v_owner = v_customer;
 END$$
 
 -- ---------------------------------------------------------------------
@@ -241,8 +245,9 @@ CREATE PROCEDURE sp_dev_login_as(IN p_customer_id INT)
 BEGIN
     DECLARE v_role  VARCHAR(10) DEFAULT NULL;
     DECLARE v_token CHAR(32);
+    DECLARE v_login VARCHAR(255) DEFAULT USER();
 
-    IF SUBSTRING_INDEX(USER(), '@', 1) IN ('ledger_customer', 'ledger_admin') THEN
+    IF v_login NOT IN ('root@localhost', 'root@127.0.0.1', 'ledger_dev@localhost') THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'sp_dev_login_as is only for developers';
     END IF;
 
