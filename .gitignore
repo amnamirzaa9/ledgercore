@@ -37,3 +37,5 @@ web/dist/
 web/e2e-shots/
 web/*.tsbuildinfo
 *.tsbuildinfo
+
+certs/

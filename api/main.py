@@ -178,7 +178,7 @@ def login(response: Response, body: dict = Body(...)):
     except Exception as error:   # noqa: BLE001 - translated below
         status, data = translate(error)
         raise HTTPException(status, data)
-    response.set_cookie(COOKIE, sess.sid, httponly=True, samesite="strict", secure=settings.cookie_secure,
+    response.set_cookie(COOKIE, sess.sid, httponly=True, samesite="none", secure=True,
                         max_age=60 * 60 * 12, path="/")
     return clean({"user": sess.user})
 

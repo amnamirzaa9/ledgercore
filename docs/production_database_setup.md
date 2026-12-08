@@ -187,8 +187,11 @@ The seeded application administrator is `admin@ledgercore.pk` with the known
 password `Admin#2026`. Both this password and the sample-customer password are
 public repository defaults. Rotate the administrator password, and any
 sample-account passwords that will be publicly reachable, before a public
-demonstration. The database login `ledger_admin` is a separate MySQL account;
-changing its password does not rotate the application administrator.
+demonstration. The loader authenticates as this seeded administrator while it
+creates accounts and posts sample transactions, then logs out. Complete the
+installer and sample load before rotating that application password. The
+database login `ledger_admin` is a separate MySQL account; changing its
+password does not rotate the application administrator.
 
 To rotate an application password, use a private DBA session or an
 untracked one-time SQL file. Do not commit the plaintext password or save it
