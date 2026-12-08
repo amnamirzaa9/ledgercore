@@ -94,13 +94,17 @@ npm run dev
 
 For a single-server demo, build the web app once (`npm run build` in `web/`) and open http://localhost:8000 — the API serves `web/dist`.
 
-There are **no default database passwords**: the API refuses to start until they are set in the environment or `api/.env` (git-ignored). Settings, all optional except the two passwords:
+There are **no default database passwords**: the API refuses to start until
+they are set in the environment or `api/.env` (git-ignored). For non-local
+MySQL connections, also set `LEDGERCORE_DB_SSL_CA`; the API rejects remote
+connections without verified TLS. Other settings are optional:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `LEDGERCORE_DB_HOST` / `_PORT` / `_NAME` | `localhost` / `3306` / `ledgercore` | MySQL server |
 | `LEDGERCORE_DB_CUSTOMER_USER` / `_PASSWORD` | `ledger_customer` / — | customer app login |
 | `LEDGERCORE_DB_ADMIN_USER` / `_PASSWORD` | `ledger_admin` / — | admin app login |
+| `LEDGERCORE_DB_SSL_CA` | — | CA certificate path; required for non-local MySQL and enables TLS certificate/hostname verification |
 | `LEDGERCORE_TIME_ZONE` | `+05:00` | every connection runs `SET time_zone`, so "today" is the same everywhere |
 | `LEDGERCORE_IDLE_MINUTES` | `15` | a session with no request for this long is signed out (`sp_log_out`) and its connection closed |
 | `LEDGERCORE_LOGIN_PER_MINUTE` | `10` | sign-in/sign-up attempts per minute per IP |
@@ -160,6 +164,7 @@ The sample loader uses fictional `.invalid` email addresses and the demo-only cu
 
 - [`QA_TEST_REPORT.md`](QA_TEST_REPORT.md) — QA findings, fixes, test results and changed files
 - [`docs/contract.md`](docs/contract.md) — implemented stored-procedure and ledger contract
+- [`docs/production_database_setup.md`](docs/production_database_setup.md) — Railway MySQL demo setup, TLS, credentials, and installer order
 - [`docs/ui_backend_dependencies.md`](docs/ui_backend_dependencies.md) — UI features that need backend support, and backend issues found during UI testing
 - [`db/00_shared/README.md`](db/00_shared/README.md), [`db/10_group_a/README.md`](db/10_group_a/README.md), and [`db/20_group_b/README.md`](db/20_group_b/README.md) — group-level SQL notes
 - [`docs/github_setup.md`](docs/github_setup.md) — repository collaboration workflow
