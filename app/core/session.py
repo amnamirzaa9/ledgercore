@@ -11,12 +11,16 @@ How sessions work (unchanged from the original app):
 - Money only moves through the team's stored procedures.
 """
 
+import logging
+import secrets
 import uuid
 
 import streamlit as st
 
 import db
-from core.config import db_settings
+from core.config import db_settings, missing_passwords
+
+log = logging.getLogger("ledgercore")
 
 
 # ---------------------------------------------------------------------------
@@ -70,7 +74,13 @@ def friendly_error(error):
         return db.message(error)
     if code == 1062:
         return "This action was already submitted."
-    return db.message(error)
+    if code in (1264, 1366, 1265):
+        return "That amount or value is not valid. Use up to two decimals and at most PKR 1,000,000,000."
+    # Anything else: never show raw MySQL text (QA UI-10). Log it with a
+    # short reference the user can quote.
+    ref = secrets.token_hex(3).upper()
+    log.error("db error ref=%s code=%s: %s", ref, code, db.message(error))
+    return f"Something went wrong on our side. Please try again. (Ref {ref})"
 
 
 def handle_error(error, where=None):
@@ -115,7 +125,15 @@ def read(sql, args=None, quiet_if_no_permission=False, where=None):
 # ---------------------------------------------------------------------------
 # Log in / sign up / log out (existing mechanism: sp_sign_up / sp_log_in)
 # ---------------------------------------------------------------------------
+class MissingSecrets(ValueError):
+    pass
+
+
 def _open(user, password):
+    missing = missing_passwords()
+    if missing:  # QA SEC-03: never fall back to known demo passwords
+        raise MissingSecrets("Database passwords are not set (" + ", ".join(missing) +
+                             "). Add them to app/.streamlit/secrets.toml - see secrets.toml.example.")
     return db.connect(db_settings(), user, password)
 
 
@@ -126,6 +144,8 @@ def _connection_error_text(error):
         if db.code(error) in (2003, 2005):
             return "MySQL is not reachable. Is the server running?"
         return f"Could not connect to MySQL ({db.code(error)})."
+    if isinstance(error, MissingSecrets):
+        return str(error)
     return "Could not connect to MySQL. Check the database settings."
 
 
@@ -141,7 +161,12 @@ def log_in(email, password):
         user = db.call(c, "sp_log_in", email, password)[0][0]
         if user["role"] == "ADMIN" and s["admin_user"] != s["customer_user"]:
             # admins need the admin MySQL login; the login lives on the
-            # connection, so log in again on the new one
+            # connection, so log in again on the new one. Log out first so the
+            # customer-login connection leaves no APP_SESSION row (QA UI-03).
+            try:
+                db.call(c, "sp_log_out")
+            except db.Error:
+                pass
             c.close()
             c = _open(s["admin_user"], s["admin_password"])
             user = db.call(c, "sp_log_in", email, password)[0][0]
@@ -210,7 +235,11 @@ def show_flash():
 
 
 def toast(text, icon=":material/check_circle:"):
-    st.session_state.setdefault("_toasts", []).append((text, icon))
+    """Queue one toast for the next run. The same text is never queued twice,
+    and the queue is emptied when shown, so reruns don't repeat it (QA UI-09)."""
+    queue = st.session_state.setdefault("_toasts", [])
+    if (text, icon) not in queue:
+        queue.append((text, icon))
 
 
 def show_toasts():

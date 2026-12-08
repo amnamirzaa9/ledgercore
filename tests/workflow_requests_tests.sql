@@ -214,9 +214,11 @@ CALL wr_expect_error('cancellation: unauthenticated session cannot cancel',
 CALL wr_expect_error('approval: unauthenticated session cannot approve',
     'CALL sp_review_account_request(@wr_deposit,''APPROVE'',NULL)',
     'Admin approval is required');
-CALL wr_expect_error('review: NULL action is rejected',
+-- Not logged in: the procedure checks the admin session before the action,
+-- so the session message wins (the admin case is tested above).
+CALL wr_expect_error('review: NULL action without a session is refused',
     'CALL sp_review_account_request(@wr_deposit,NULL,NULL)',
-    'Action must be APPROVE or REJECT');
+    'Admin approval is required');
 CALL wr_expect_error('rejection: unauthenticated session cannot reject',
     'CALL sp_review_account_request(@wr_deposit,''REJECT'',''test'')',
     'Admin approval is required');

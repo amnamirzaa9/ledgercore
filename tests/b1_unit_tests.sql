@@ -225,7 +225,7 @@ CALL t_check_if(@p3, '3. logins ledger_customer and ledger_admin exist',
 
 SET @tbl_grants = (SELECT COUNT(*) FROM mysql.tables_priv
                    WHERE User = 'ledger_customer_role' AND Db = 'ledgercore'
-                     AND UPPER(Table_name) NOT IN ('V_MY_ACCOUNTS', 'V_MY_LEDGER', 'BANK', 'ACCOUNT_TYPE'));
+                     AND UPPER(Table_name) NOT IN ('V_MY_ACCOUNTS', 'V_MY_LEDGER', 'V_MY_ACCOUNT_REQUESTS', 'BANK', 'ACCOUNT_TYPE'));
 CALL t_check_if(@p3, '3. customer role has no rights on private tables', @tbl_grants = 0,
                 CONCAT('table grants = ', @tbl_grants));
 

@@ -74,7 +74,7 @@ def render(user):
         with st.form("tf_details", border=False):
             to_number = st.text_input("Receiver's account number", key="tf_to",
                                       placeholder="16-digit account number", max_chars=24)
-            amount = st.number_input("Amount (PKR)", min_value=0.0, step=500.0, format="%.2f", key="tf_amount")
+            amount = st.text_input("Amount (PKR)", key="tf_amount", placeholder="0.00", max_chars=16, help="Up to two decimals, e.g. 1,000.50")
             go_next = st.form_submit_button("Continue to review", type="primary")
     with right:
         _summary(account)
@@ -93,7 +93,7 @@ def render(user):
         st.error("You can't transfer to the same account you are sending from.")
         return
     if amt is None or amt <= 0:
-        st.error("Enter an amount greater than zero.")
+        st.error("Enter an amount greater than zero, with at most two decimals (max PKR 1,000,000,000).")
         return
     if amt > account["balance"]:
         st.error(f"Insufficient funds: this account has {money(account['balance'])}.")

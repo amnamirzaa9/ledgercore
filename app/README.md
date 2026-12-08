@@ -38,12 +38,12 @@ python -m pip install -r requirements.txt
 
 ## 4. Configure the database connection
 
-The app uses the demo logins from `299_security_roles.sql` by default (`localhost:3306`, database `ledgercore`). To use other values:
+The app has **no built-in database passwords** (QA SEC-03). Until they are set it shows "Database passwords are not set" on the sign-in page and does not connect.
 
 1. Copy `secrets.toml.example` to `app/.streamlit/secrets.toml`.
-2. Edit the `[mysql]` values.
+2. Fill in `customer_password` and `admin_password` (the logins created by `299_security_roles.sql`; the demo values are in that file). Host, port and database default to `localhost:3306` / `ledgercore`.
 
-`secrets.toml` is ignored by Git. No environment variables or `.env` file are needed.
+`secrets.toml` is ignored by Git. Every connection runs `SET time_zone = '+05:00'` (change with `time_zone` in `[mysql]`).
 
 `[app] developer_mode = true` adds a "Database settings" panel to the sign-in page. Leave it `false` for demos, so no connection details appear in the UI.
 
@@ -142,13 +142,15 @@ app/
 - **The UI also checks the role** before rendering every page. A customer who forges admin navigation is sent back to the customer dashboard. The tests check this too.
 - **SQL is parameterized.** Every query passes values as parameters. HTML output escapes all database and user text.
 - **Idempotency keys.** Each form has one, and it is renewed only after success, so a double click cannot move money twice.
-- **Errors are safe to show.** Procedure `SIGNAL` messages are shown as written. Connection errors are summarised without credentials.
+- **Errors are safe to show.** Procedure `SIGNAL` messages are shown as written. Connection errors are summarised without credentials. Any other database error shows a generic message with a short reference; the detail is only logged on the server (QA UI-10).
+- **Amounts are typed as text and parsed with `Decimal`** (QA UI-01): at most two decimals, at most PKR 1,000,000,000, never a float.
 
 ## Tests
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest -q tests
+# the DB tests read the MySQL passwords from the environment:
+LEDGERCORE_DB_CUSTOMER_PASSWORD=... LEDGERCORE_DB_ADMIN_PASSWORD=... python -m pytest -q tests
 ```
 
 - `test_fmt.py` checks formatting and validation helpers. It needs no database.

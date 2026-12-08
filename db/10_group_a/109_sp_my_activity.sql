@@ -77,7 +77,8 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Please log in first';
     END IF;
 
-    SET v_limit = LEAST(GREATEST(COALESCE(p_limit, 20), 1), 200);
+    -- NULL, 0 or a negative limit means the default 20; at most 200 (QA DB-06)
+    SET v_limit = IF(p_limit IS NULL OR p_limit < 1, 20, LEAST(p_limit, 200));
 
     SELECT last_seen_entry_id INTO v_seen
     FROM APP_ACTIVITY_SEEN

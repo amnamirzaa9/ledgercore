@@ -54,6 +54,9 @@ main_block: BEGIN
     IF p_amount IS NULL OR p_amount <= 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount must be more than 0';
     END IF;
+    IF p_amount > 1000000000 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount is too large: the most per transaction is PKR 1,000,000,000.00';
+    END IF;
 
     -- Sender must exist and be a customer account
     SELECT bank_id, account_kind INTO v_src_bank, v_kind
@@ -152,6 +155,15 @@ main_block: BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Destination account not found at that bank';
     END IF;
 
+    -- QA DB-01: a frozen or closed receiver is refused now, instead of the
+    -- money waiting in CLEARING until an admin refunds it.
+    IF (SELECT status FROM ACCOUNT WHERE account_id = v_dest_acc) <> 'ACTIVE' THEN
+        ROLLBACK;
+        DO RELEASE_LOCK(v_lock_name);
+        SET v_lock_acquired = 0;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Receiver account is not active (frozen or closed)';
+    END IF;
+
     SET v_clearing = fn_bank_account(v_src_bank, 'CLEARING');
     IF v_clearing IS NULL THEN
         ROLLBACK;
@@ -179,4 +191,4 @@ main_block: BEGIN
     SELECT v_txn_id AS txn_id;
 END main_block$$
 
-DELIMITER ;
+DELIMITER ;

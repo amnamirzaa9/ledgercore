@@ -122,6 +122,12 @@ main_block: BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount must be more than 0';
     END IF;
 
+    -- QA DB-02: one upper limit for every money movement, so a huge
+    -- amount gets a clear message instead of MySQL error 1264.
+    IF p_amount > 1000000000 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount is too large: the most per transaction is PKR 1,000,000,000.00';
+    END IF;
+
     IF p_from_account_id IS NULL OR p_to_account_id IS NULL
        OR p_from_account_id = p_to_account_id THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'From and to must be two different accounts';

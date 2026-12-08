@@ -133,6 +133,9 @@ BEGIN
     IF p_amount IS NULL OR p_amount <= 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount must be more than 0';
     END IF;
+    IF p_amount > 1000000000 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount is too large: the most per transaction is PKR 1,000,000,000.00';
+    END IF;
     IF p_key IS NULL OR TRIM(p_key) = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Idempotency key is required';
     END IF;
@@ -181,6 +184,9 @@ BEGIN
     END IF;
     IF p_amount IS NULL OR p_amount <= 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount must be more than 0';
+    END IF;
+    IF p_amount > 1000000000 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Amount is too large: the most per transaction is PKR 1,000,000,000.00';
     END IF;
     IF p_key IS NULL OR TRIM(p_key) = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Idempotency key is required';

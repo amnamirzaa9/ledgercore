@@ -56,8 +56,8 @@ CALL v11_role_assert(
     EXISTS (
         SELECT 1
         FROM mysql.default_roles
-        WHERE ROLE_USER = 'ledger_customer_role'
-          AND ROLE_HOST = '%'
+        WHERE DEFAULT_ROLE_USER = 'ledger_customer_role'
+          AND DEFAULT_ROLE_HOST = '%'
           AND USER = 'ledger_customer'
           AND HOST = 'localhost'
     ),
@@ -67,10 +67,10 @@ CALL v11_role_assert(
     'customer privileges: direct admin procedures are absent',
     NOT EXISTS (
         SELECT 1
-        FROM information_schema.ROUTINE_PRIVILEGES
-        WHERE ROUTINE_SCHEMA = 'ledgercore'
-          AND GRANTEE = '\'ledger_customer\'@\'localhost\''
-          AND ROUTINE_NAME IN (
+        FROM mysql.procs_priv          -- MySQL 8 has no information_schema.ROUTINE_PRIVILEGES
+        WHERE Db = 'ledgercore'
+          AND User = 'ledger_customer' AND Host = 'localhost'
+          AND Routine_name IN (
               'sp_post_entries','sp_deposit','sp_withdraw','sp_close_account',
               'sp_review_account_request','sp_run_settlement','sp_fail_transfer',
               'sp_run_reconciliation','sp_run_scheduled_payments'
@@ -94,10 +94,10 @@ CALL v11_role_assert(
 
 CALL v11_role_assert(
     'customer privileges: request and self-service procedures are granted',
-    (SELECT COUNT(*) FROM information_schema.ROUTINE_PRIVILEGES
-     WHERE ROUTINE_SCHEMA='ledgercore'
-       AND GRANTEE='\'ledger_customer_role\'@\'%\''
-       AND ROUTINE_NAME IN (
+    (SELECT COUNT(*) FROM mysql.procs_priv
+     WHERE Db='ledgercore'
+       AND User='ledger_customer_role' AND Host='%'
+       AND Routine_name IN (
            'sp_freeze_account','sp_submit_deposit_request',
            'sp_submit_withdrawal_request','sp_request_account_closure',
            'sp_request_account_unfreeze','sp_cancel_account_request'

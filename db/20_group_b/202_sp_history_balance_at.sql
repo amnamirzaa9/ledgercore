@@ -69,7 +69,11 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'From date must be on or before to date';
     END IF;
 
-    SET p_page   = GREATEST(COALESCE(p_page, 1), 1);
+    -- NULL means page 1; 0 or a negative page is refused (QA DB-07)
+    IF p_page IS NOT NULL AND p_page < 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Page must be 1 or more';
+    END IF;
+    SET p_page   = COALESCE(p_page, 1);
     SET v_offset = (p_page - 1) * v_page_size;
 
     -- 2. The lines on this page

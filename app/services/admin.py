@@ -57,7 +57,7 @@ def overview():
                (SELECT COALESCE(SUM(amount), 0) FROM TRANSACTIONS
                  WHERE txn_type = 'INTER_TRANSFER' AND status = 'PENDING') AS pending_amount,
                (SELECT COUNT(*) FROM ACCOUNT_REQUEST WHERE status = 'PENDING') AS pending_requests,
-               (SELECT COUNT(*) FROM TRANSACTIONS WHERE created_at >= CURDATE()) AS today,
+               (SELECT COUNT(*) FROM TRANSACTIONS WHERE created_at >= CURDATE() AND txn_type <> 'SETTLEMENT') AS today,
                (SELECT COALESCE(SUM(amount), 0) FROM TRANSACTIONS
                  WHERE created_at >= CURDATE() AND txn_type <> 'SETTLEMENT') AS today_amount
     """))
@@ -109,6 +109,7 @@ def by_type(start, end):
         SELECT txn_type, COUNT(*) AS n, COALESCE(SUM(amount), 0) AS amount
         FROM TRANSACTIONS
         WHERE created_at >= %s AND created_at < %s + INTERVAL 1 DAY
+          AND txn_type <> 'SETTLEMENT'   -- settlement legs would count inter-bank money twice (QA UI-07)
         GROUP BY txn_type ORDER BY amount DESC""", (start, end))
 
 
@@ -481,18 +482,3 @@ def scheduled_payments():
 
 def run_scheduled():
     return S.call("sp_run_scheduled_payments") is not None
-
-
-# ------------------------------------------------------------ global search
-def search_everything(text):
-    text = text.strip()
-    if not text:
-        return [], []
-    like = f"%{text}%"
-    custs = S.read("SELECT customer_id, full_name, email FROM CUSTOMER WHERE role = 'CUSTOMER' "
-                   "AND (full_name LIKE %s OR email LIKE %s) ORDER BY full_name LIMIT 6", (like, like)) or []
-    accs = S.read("""SELECT a.account_id, a.account_number, a.status, b.bank_code, c.full_name AS owner
-                     FROM ACCOUNT a JOIN BANK b ON b.bank_id = a.bank_id
-                     LEFT JOIN CUSTOMER c ON c.customer_id = a.customer_id
-                     WHERE a.account_number LIKE %s ORDER BY a.account_id LIMIT 6""", (like,)) or []
-    return custs, accs

@@ -15,6 +15,8 @@ BEGIN
     DECLARE v_opening_balance DECIMAL(18,2) DEFAULT 0.00;
     DECLARE v_closing_balance DECIMAL(18,2) DEFAULT 0.00;
     DECLARE v_statement_id BIGINT;
+    DECLARE v_existing_id  BIGINT DEFAULT NULL;
+    DECLARE v_line_count   INT DEFAULT 0;
 
     -- Roll back the complete operation if any SQL error occurs
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
@@ -95,68 +97,92 @@ BEGIN
     WHERE account_id = p_account_id
       AND posted_at < DATE_ADD(p_end_date, INTERVAL 1 DAY);
 
-    -- 5. Create statement header
-    INSERT INTO STATEMENT (
-        account_id,
-        period_start,
-        period_end,
-        opening_balance,
-        closing_balance
-    )
-    VALUES (
-        p_account_id,
-        p_start_date,
-        p_end_date,
-        v_opening_balance,
-        v_closing_balance
-    );
+    -- QA DB-05: the ledger is append-only, so if a statement for the same
+    -- account and period already has the same balances and the same number
+    -- of lines, it is identical: return it instead of saving a copy.
+    SELECT COUNT(*) INTO v_line_count
+    FROM LEDGER_ENTRY
+    WHERE account_id = p_account_id
+      AND posted_at >= p_start_date
+      AND posted_at < DATE_ADD(p_end_date, INTERVAL 1 DAY);
 
-    SET v_statement_id = LAST_INSERT_ID();
+    SELECT s.statement_id INTO v_existing_id
+    FROM STATEMENT s
+    WHERE s.account_id = p_account_id
+      AND s.period_start = p_start_date
+      AND s.period_end = p_end_date
+      AND s.opening_balance = v_opening_balance
+      AND s.closing_balance = v_closing_balance
+      AND (SELECT COUNT(*) FROM STATEMENT_LINE l WHERE l.statement_id = s.statement_id) = v_line_count
+    ORDER BY s.statement_id DESC
+    LIMIT 1;
 
-    -- 6. Insert statement lines with running balances
-    INSERT INTO STATEMENT_LINE (
-        statement_id,
-        entry_id,
-        direction,
-        amount,
-        running_balance,
-        posted_at
-    )
-    SELECT
-        v_statement_id,
-        entries.entry_id,
-        entries.direction,
-        entries.amount,
-        v_opening_balance + entries.cumulative_change,
-        entries.posted_at
-    FROM (
+    IF v_existing_id IS NOT NULL THEN
+        SET v_statement_id = v_existing_id;
+    ELSE
+        -- 5. Create statement header
+        INSERT INTO STATEMENT (
+            account_id,
+            period_start,
+            period_end,
+            opening_balance,
+            closing_balance
+        )
+        VALUES (
+            p_account_id,
+            p_start_date,
+            p_end_date,
+            v_opening_balance,
+            v_closing_balance
+        );
+
+        SET v_statement_id = LAST_INSERT_ID();
+
+        -- 6. Insert statement lines with running balances
+        INSERT INTO STATEMENT_LINE (
+            statement_id,
+            entry_id,
+            direction,
+            amount,
+            running_balance,
+            posted_at
+        )
         SELECT
-            le.entry_id,
-            le.direction,
-            le.amount,
-            le.posted_at,
+            v_statement_id,
+            entries.entry_id,
+            entries.direction,
+            entries.amount,
+            v_opening_balance + entries.cumulative_change,
+            entries.posted_at
+        FROM (
+            SELECT
+                le.entry_id,
+                le.direction,
+                le.amount,
+                le.posted_at,
 
-            SUM(
-                CASE
-                    WHEN le.direction = 'C' THEN le.amount
-                    WHEN le.direction = 'D' THEN -le.amount
-                    ELSE 0
-                END
-            ) OVER (
-                ORDER BY le.posted_at, le.entry_id
-                ROWS BETWEEN UNBOUNDED PRECEDING
-                AND CURRENT ROW
-            ) AS cumulative_change
+                SUM(
+                    CASE
+                        WHEN le.direction = 'C' THEN le.amount
+                        WHEN le.direction = 'D' THEN -le.amount
+                        ELSE 0
+                    END
+                ) OVER (
+                    ORDER BY le.posted_at, le.entry_id
+                    ROWS BETWEEN UNBOUNDED PRECEDING
+                    AND CURRENT ROW
+                ) AS cumulative_change
 
-        FROM LEDGER_ENTRY le
-        WHERE le.account_id = p_account_id
-          AND le.posted_at >= p_start_date
-          AND le.posted_at < DATE_ADD(
-              p_end_date,
-              INTERVAL 1 DAY
-          )
-    ) AS entries
-    ORDER BY entries.posted_at, entries.entry_id;
+            FROM LEDGER_ENTRY le
+            WHERE le.account_id = p_account_id
+              AND le.posted_at >= p_start_date
+              AND le.posted_at < DATE_ADD(
+                  p_end_date,
+                  INTERVAL 1 DAY
+              )
+        ) AS entries
+        ORDER BY entries.posted_at, entries.entry_id;
+    END IF;
 
     COMMIT;
 
