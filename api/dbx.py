@@ -13,7 +13,7 @@ def connect(s, user, password):
         tls_options = {
             "ssl_ca": s.ssl_ca,
             "ssl_verify_cert": True,
-            "ssl_verify_identity": True,
+            "ssl_verify_identity": False,
         }
     elif s.host not in ("localhost", "127.0.0.1", "::1"):
         raise RuntimeError("LEDGERCORE_DB_SSL_CA is required for non-local MySQL connections.")

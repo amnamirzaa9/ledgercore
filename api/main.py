@@ -14,6 +14,7 @@ Rules this file keeps:
   * Amounts are decimal strings in and out. Never floats.
 """
 import time
+import logging
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
@@ -170,17 +171,30 @@ def parse_day(raw, name):
 
 
 # ---------------------------------------------------------------------- auth
+
 @app.post("/api/auth/login", dependencies=[Depends(csrf), Depends(rate_limit_login)])
 def login(response: Response, body: dict = Body(...)):
-    email, password = str(body.get("email") or "")[:150], str(body.get("password") or "")[:100]
+    email = str(body.get("email") or "")[:150]
+    password = str(body.get("password") or "")[:100]
+
     try:
         sess = store.sign_in(email, password)
-    except Exception as error:   # noqa: BLE001 - translated below
+    except Exception as error:  # noqa: BLE001
+        logging.getLogger("ledgercore.api").exception("Login failed")
         status, data = translate(error)
-        raise HTTPException(status, data)
-    response.set_cookie(COOKIE, sess.sid, httponly=True, samesite="none", secure=True,
-                        max_age=60 * 60 * 12, path="/")
+        raise HTTPException(status_code=status, detail=data)
+
+    response.set_cookie(
+        COOKIE,
+        sess.sid,
+        httponly=True,
+        samesite="none",
+        secure=True,
+        max_age=60 * 60 * 12,
+        path="/"
+    )
     return clean({"user": sess.user})
+
 
 
 @app.post("/api/auth/register", dependencies=[Depends(csrf), Depends(rate_limit_login)])
