@@ -25,7 +25,7 @@ export default function AuthPage({ mode, note, onAuthed, setNote }: Props) {
         {/* Brand panel: slides across on desktop, becomes a header on phones */}
         <motion.aside className="ink-surface absolute inset-y-0 left-0 w-1/2 z-10 p-12 flex flex-col justify-between max-md:relative max-md:w-full max-md:min-h-[200px] max-md:p-7 max-md:rounded-b-xl"
           initial={false} animate={{ x: isIn && !phone ? "100%" : "0%" }} transition={{ duration: 0.64, ease: ease.inOut }}>
-          <div className="flex items-center gap-2.5 font-semibold text-base"><Mark />LedgerCore</div>
+          <div className="flex items-center gap-2.5 font-semibold text-base"><Mark variant="white" />TransacX</div>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={mode} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { delay: 0.3, duration: 0.42, ease: ease.out } }} exit={{ opacity: 0, transition: { duration: 0.15 } }}
               className="flex flex-col gap-[18px]">
@@ -92,7 +92,7 @@ function SignIn({ note, email, setEmail, onAuthed, toUp }: { note: SignInNote; e
       <Field label="Email" htmlFor="si-email"><TextInput id="si-email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} icon={<Mail size={18} />} placeholder="you@example.pk" required /></Field>
       <Field label="Password" htmlFor="si-pass" error={err && err.code !== "offline" ? err.message : null}><Password id="si-pass" value={password} onChange={setPassword} auto="current-password" error={err && err.code !== "offline"} /></Field>
       <Button type="submit" size="lg" full loading={busy} disabled={!email || !password}>{busy ? "Signing in…" : "Sign in"}</Button>
-      <p className="text-sm text-ink-2 text-center">New to LedgerCore? <button type="button" onClick={toUp} className="text-primary font-semibold">Create an account</button></p>
+      <p className="text-sm text-ink-2 text-center">New to TransacX? <button type="button" onClick={toUp} className="text-primary font-semibold">Create an account</button></p>
     </form>
   );
 }

@@ -37,7 +37,7 @@ export function AccountCard({ a, compact, selected, onClick, className }: { a: M
         selected && "outline-2 outline-primary outline", a.status === "CLOSED" && "opacity-50", className)}>
       <div className="flex justify-between items-start gap-3">
         <div><div className="font-semibold text-[15px]">{a.bank_name}</div><div className="text-[13px] text-hero-muted">{title(a.type_name)}</div></div>
-        <Mark size={26} />
+        <Mark size={26} variant="light" />
       </div>
       <div>
         <div className={cx("tnum font-semibold tracking-[-0.02em]", compact ? "text-[22px]/7" : "text-[26px]/8")}>{pkr(a.balance)}</div>

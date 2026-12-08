@@ -73,7 +73,7 @@ function exportCsv(rows: ActivityRow[]) {
     .map((v) => `"${safe(String(v)).replace(/"/g, '""')}"`).join(","));
   const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = "ledgercore-activity.csv"; a.click();
+  a.href = URL.createObjectURL(blob); a.download = "transacx-activity.csv"; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 export { safe as csvSafe };

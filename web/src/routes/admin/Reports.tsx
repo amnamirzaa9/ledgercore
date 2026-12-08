@@ -26,7 +26,7 @@ export default function Reports() {
   const csv = () => {
     if (!d) return;
     const rows = [["day", "count", "deposits", "withdrawals", "same_bank", "inter_bank", "reversals"], ...d.daily.map((x) => [x.day, x.n, x.deposits, x.withdrawals, x.intra, x.inter, x.reversals])];
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map((v) => `"${csvSafe(String(v))}"`).join(",")).join("\n")], { type: "text/csv" })); a.download = `ledgercore-report-${days}d.csv`; a.click();
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map((v) => `"${csvSafe(String(v))}"`).join(",")).join("\n")], { type: "text/csv" })); a.download = `transacx-report-${days}d.csv`; a.click();
   };
   return (
     <>

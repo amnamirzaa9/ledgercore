@@ -90,7 +90,7 @@ function Reveal({ a, onAgain }: { a: MyAccount; onAgain: () => void }) {
       <motion.div className="relative w-[min(420px,100%)]" style={{ transformPerspective: 1000, transformOrigin: "50% 100%" }}
         initial={reduce ? { opacity: 0 } : { opacity: 0, rotateX: 60, y: 40 }} animate={{ opacity: 1, rotateX: 0, y: 0, transition: spring.soft }}>
         <div className="ink-surface rounded-xl p-7 min-h-[236px] flex flex-col justify-between text-left shadow-overlay">
-          <div className="flex justify-between"><div><div className="font-semibold text-[17px]">{a.bank_name}</div><div className="text-[13px] text-hero-muted">{title(a.type_name)}</div></div><Mark /></div>
+          <div className="flex justify-between"><div><div className="font-semibold text-[17px]">{a.bank_name}</div><div className="text-[13px] text-hero-muted">{title(a.type_name)}</div></div><Mark variant="light" /></div>
           <div><div className="tnum text-[32px]/10 font-semibold tracking-[-0.02em]">{pkr(a.balance)}</div>
             <div className="mono text-[15px] text-hero-muted">•••• {last.map((d, i) => <motion.span key={i} className="inline-block" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { delay: 1 + i * 0.06, duration: 0.3 } }}>{d}</motion.span>)}</div>
           </div>

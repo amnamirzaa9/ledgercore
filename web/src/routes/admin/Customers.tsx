@@ -24,7 +24,7 @@ function List() {
   const list = useQuery({ queryKey: ["admin", "customers", q], placeholderData: keepPreviousData, queryFn: () => api.get<C[]>(`/admin/customers?q=${encodeURIComponent(q)}`) });
   return (
     <>
-      <PageHead title="Customers" sub="Everyone registered with LedgerCore." />
+      <PageHead title="Customers" sub="Everyone registered with TransacX." />
       <Card className="mb-6 p-4"><SearchBox label="Search customers" value={text} onChange={setText} placeholder="Search by name, email or phone" /></Card>
       <Card>
         {list.isLoading ? <SkeletonRows /> : list.isError ? <ErrorState error={list.error} retry={() => list.refetch()} /> : !list.data!.length ? <Empty icon={<Search size={22} />} title="No customers found" body="Try a different search." /> : (

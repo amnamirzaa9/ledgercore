@@ -63,7 +63,7 @@ function Frame({ nav, user, signOut, children, primary, bottom }: { nav: ReactNo
     <div className="min-h-screen flex">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70] bg-surface px-3 py-2 rounded-sm">Skip to content</a>
       <nav aria-label="Main" className="sticky top-0 h-screen w-[248px] max-[1100px]:w-[76px] shrink-0 bg-surface border-r border-line px-4 max-[1100px]:px-3 py-5 flex flex-col gap-1 max-md:hidden transition-colors duration-300">
-        <Link to="/" className="flex items-center gap-2.5 px-2 pb-5 max-[1100px]:justify-center max-[1100px]:px-0 font-semibold text-base tracking-[-0.01em]"><Mark /><span className="max-[1100px]:sr-only">LedgerCore</span></Link>
+        <Link to="/" className="flex items-center gap-2.5 px-2 pb-5 max-[1100px]:justify-center max-[1100px]:px-0 font-semibold text-base tracking-[-0.01em]"><Mark /><span className="max-[1100px]:sr-only">TransacX</span></Link>
         {primary}
         {nav}
         <div className="flex-1" />
@@ -75,7 +75,7 @@ function Frame({ nav, user, signOut, children, primary, bottom }: { nav: ReactNo
       </nav>
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="flex items-center gap-3 px-8 py-4 max-md:px-4 max-md:py-3">
-          <Link to="/" className="hidden max-md:flex items-center gap-2.5 font-semibold"><Mark />LedgerCore</Link>
+          <Link to="/" className="hidden max-md:flex items-center gap-2.5 font-semibold"><Mark />TransacX</Link>
           <div className="flex-1" />
           <ThemeButton />
           <button type="button" onClick={signOut} aria-label="Sign out" className="hidden max-md:grid size-10 rounded-md border border-line bg-surface place-items-center text-ink-2"><LogOut size={18} /></button>

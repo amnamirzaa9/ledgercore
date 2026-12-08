@@ -78,7 +78,7 @@ export default function Send() {
 
   return (
     <>
-      <PageHead title="Send money" sub="To any LedgerCore account at HBL, MCB or UBL." />
+      <PageHead title="Send money" sub="To any TransacX account at HBL, MCB or UBL." />
       <div className={cx("grid gap-6 items-start", recents.length ? "grid-cols-[minmax(0,600px)_minmax(0,320px)] max-[1100px]:grid-cols-1" : "grid-cols-[minmax(0,600px)]")}>
         <Card className="p-7 overflow-hidden">
           <div className="flex gap-1.5 mb-6" aria-label={`Step ${stage === "details" ? 1 : 2} of 2`}>

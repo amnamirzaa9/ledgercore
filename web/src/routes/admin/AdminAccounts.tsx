@@ -68,7 +68,7 @@ function Detail({ id }: { id: number }) {
       <Link to="/admin/accounts" className="inline-flex items-center gap-1.5 text-sm font-medium text-primary mt-2 mb-4"><ChevronLeft size={16} />Accounts</Link>
       <div className="grid grid-cols-[360px_minmax(0,1fr)] gap-6 mb-6 items-start max-[1000px]:grid-cols-1">
         <div className={cx("ink-surface rounded-xl p-[22px] min-h-[200px] flex flex-col justify-between shadow-raised", a.status === "CLOSED" && "opacity-60")}>
-          <div className="flex justify-between"><div><div className="font-semibold">{a.bank_name}</div><div className="text-[13px] text-hero-muted">{title(a.type_name)} · {a.account_kind.toLowerCase()}</div></div><Mark size={26} /></div>
+          <div className="flex justify-between"><div><div className="font-semibold">{a.bank_name}</div><div className="text-[13px] text-hero-muted">{title(a.type_name)} · {a.account_kind.toLowerCase()}</div></div><Mark size={26} variant="light" /></div>
           <div><div className="tnum text-[26px]/8 font-semibold tracking-[-0.02em]">{pkr(a.balance)}</div><div className="mono text-[13px] text-hero-muted">{group4(a.account_number)}</div></div>
         </div>
         <div className="flex flex-col gap-4">

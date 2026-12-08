@@ -300,11 +300,16 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
 }
 
 /* --------------------------------------------------------------- Brand */
-export function Mark({ size = 28 }: { size?: number }) {
+export function Mark({ size = 28, variant = "auto" }: { size?: number; variant?: "auto" | "light" | "white" }) {
+  const image = (src: string, className?: string) => (
+    <img src={src} width={size} height={size} className={cx("shrink-0 object-contain", className)} alt="" aria-hidden="true" />
+  );
+  if (variant === "light") return image("/logo-light.png");
+  if (variant === "white") return image("/logo-white.png");
   return (
-    <span className="inline-flex justify-center gap-[3px] rounded-[9px] bg-[#0B1024] shrink-0" style={{ width: size, height: size, paddingTop: size * 0.21 }} aria-hidden="true">
-      <i className="block rounded-[3px] bg-white" style={{ width: size * 0.18, height: size * 0.5 }} />
-      <i className="block rounded-[3px] bg-[#8C9BFF]" style={{ width: size * 0.18, height: size * 0.5, marginTop: size * 0.14 }} />
+    <span className="inline-flex shrink-0" aria-hidden="true">
+      {image("/logo-dark.png", "dark:hidden")}
+      {image("/logo-light.png", "hidden dark:block")}
     </span>
   );
 }
