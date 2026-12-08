@@ -1,7 +1,7 @@
 """Formatting helpers (money, account numbers, dates). Pure functions, no Streamlit."""
-
+import re
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 from html import escape
 
 
@@ -24,16 +24,26 @@ def signed_money(value, symbol="PKR"):
     return f"{sign}{symbol} {abs(v):,.2f}"
 
 
+MAX_AMOUNT = Decimal("1000000000.00")   # same cap as the money procedures (QA DB-02)
+_AMOUNT_RE = re.compile(r"^\d{1,10}(\.\d{1,2})?$")
+
+
 def to_amount(value):
-    """Parse user input into a 2-decimal Decimal. Returns None when invalid."""
+    """Parse typed text into an exact 2-decimal Decimal (QA UI-01, DB-03).
+
+    Text, never a float: '1,000.50' -> Decimal('1000.50'). More than two
+    decimals, signs, exponents, NaN or more than MAX_AMOUNT return None,
+    so nothing is rounded silently."""
+    if value is None or isinstance(value, (bool, float)):
+        return None
+    text = str(value).replace(",", "").strip()
+    if not _AMOUNT_RE.match(text):
+        return None
     try:
-        text = str(value).replace(",", "").strip()
-        if not text:
-            return None
-        amount = Decimal(text).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        amount = Decimal(text).quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         return None
-    if not amount.is_finite():
+    if amount > MAX_AMOUNT:
         return None
     return amount
 

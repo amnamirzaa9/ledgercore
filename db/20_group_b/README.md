@@ -16,6 +16,7 @@ These scripts depend on the shared base tables and, where noted, the transaction
 | `208_sp_generate_statement.sql` | Persistent statement header and line generation |
 | `209_sp_run_reconciliation.sql` | Persistent reconciliation runs and discrepancies |
 | `210_workflow_requests.sql` | Request workflow table, procedures, and customer request view |
+| `211_qa_hardening.sql` | Date-range indexes and the hourly `ev_cleanup_sessions` event (QA pass); safe to rerun |
 | `299_security_roles.sql` | App views, MySQL roles, app logins, and grants; run last if authorized |
 
 Run `210_workflow_requests.sql` after the base procedures and before `299_security_roles.sql`; the app's admin and customer request pages require its objects. `299_security_roles.sql` preserves existing users, roles, and passwords, but resets and reapplies role privileges. Use an appropriately privileged database account and obtain authorization before running it on a shared server. It also creates `v_my_accounts` and `v_my_ledger`, which the Streamlit app expects.

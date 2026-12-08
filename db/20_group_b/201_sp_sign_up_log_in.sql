@@ -8,7 +8,19 @@
 --   sp_sign_up         UC1: make a new customer
 --   sp_log_in          UC2: check password, start the session
 --   sp_log_out         end the session
---   sp_dev_login_as    TESTS ONLY: pretend a customer is logged in
+--   (sp_dev_login_as moved to db/90_dev/901_sp_dev_login_as.sql: tests only,
+--    never installed in production)
+--
+-- QA hardening (Dec 2026):
+--   * passwords: new hashes use a 'k' salt prefix and 50,000 rounds of
+--     SHA-256 (key stretching). Old single-round hashes still work and are
+--     upgraded the next time that user logs in. Format stays salt:hash
+--     (81 characters), so nothing that reads the column changes.
+--   * sp_log_in locks an email for 15 minutes after 5 wrong passwords
+--     (LOGIN_ATTEMPT). Unknown emails are counted the same way, so the
+--     lockout does not reveal which emails exist.
+--   * sp_sign_up refuses names with < > or a leading = + - @ (stored
+--     XSS / spreadsheet formula injection).
 --
 -- Session (who is logged in) is kept in the table APP_SESSION, one row
 -- per MySQL connection: (connection_id, session_token, customer_id, role)
@@ -25,13 +37,13 @@
 USE ledgercore;
 
 DROP FUNCTION  IF EXISTS fn_hash_password;
+DROP FUNCTION  IF EXISTS fn_new_salt;
 DROP FUNCTION  IF EXISTS fn_current_customer;
 DROP FUNCTION  IF EXISTS fn_current_role;
 DROP FUNCTION  IF EXISTS fn_can_see_account;
 DROP PROCEDURE IF EXISTS sp_sign_up;
 DROP PROCEDURE IF EXISTS sp_log_in;
 DROP PROCEDURE IF EXISTS sp_log_out;
-DROP PROCEDURE IF EXISTS sp_dev_login_as;
 
 -- ---------------------------------------------------------------------
 -- APP_SESSION: who is logged in on which MySQL connection
@@ -48,16 +60,48 @@ CREATE TABLE IF NOT EXISTS APP_SESSION (
         REFERENCES CUSTOMER (customer_id) ON DELETE CASCADE
 );
 
+-- ---------------------------------------------------------------------
+-- LOGIN_ATTEMPT: failed / successful sign-ins, for the lockout rule
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS LOGIN_ATTEMPT (
+    attempt_id   BIGINT       NOT NULL AUTO_INCREMENT,
+    email        VARCHAR(150) NOT NULL,
+    succeeded    BOOLEAN      NOT NULL,
+    attempted_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_login_attempt PRIMARY KEY (attempt_id),
+    INDEX idx_login_attempt_email (email, attempted_at)
+);
+
 DELIMITER $$
 
 -- ---------------------------------------------------------------------
 -- fn_hash_password(salt, password) -> 64-character SHA-256 hash
+--   salt starting with 'k' -> 50,000 rounds (key stretching, current)
+--   any other salt          -> one round (old accounts, upgraded at log in)
 -- ---------------------------------------------------------------------
 CREATE FUNCTION fn_hash_password(p_salt VARCHAR(32), p_password VARCHAR(100))
 RETURNS CHAR(64)
 DETERMINISTIC
 BEGIN
-    RETURN SHA2(CONCAT(p_salt, p_password), 256);
+    DECLARE v_hash CHAR(64);
+    DECLARE v_i    INT DEFAULT 1;
+    SET v_hash = SHA2(CONCAT(p_salt, p_password), 256);
+    IF LEFT(p_salt, 1) = 'k' THEN
+        WHILE v_i < 50000 DO
+            SET v_hash = SHA2(CONCAT(v_hash, p_salt, p_password), 256);
+            SET v_i = v_i + 1;
+        END WHILE;
+    END IF;
+    RETURN v_hash;
+END$$
+
+-- New salt: 'k' + 15 hex characters (16 characters, same as before)
+CREATE FUNCTION fn_new_salt()
+RETURNS CHAR(16)
+NOT DETERMINISTIC
+NO SQL
+BEGIN
+    RETURN CONCAT('k', LEFT(HEX(RANDOM_BYTES(8)), 15));
 END$$
 
 -- ---------------------------------------------------------------------
@@ -153,6 +197,12 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Name is required';
     END IF;
 
+    -- No markup and no spreadsheet formulas in names (QA SEC-05)
+    IF p_full_name REGEXP '[<>]' OR LEFT(p_full_name, 1) IN ('=', '+', '-', '@')
+       OR p_full_name REGEXP '[[:cntrl:]]' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Name can only use letters, spaces and simple punctuation';
+    END IF;
+
     IF v_email IS NULL OR v_email NOT LIKE '_%@_%._%' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Email is not valid';
     END IF;
@@ -166,8 +216,8 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This email is already registered';
     END IF;
 
-    -- 3 + 4. Hash and save
-    SET v_salt = HEX(RANDOM_BYTES(8));
+    -- 3 + 4. Hash and save (stretched hash, see fn_hash_password)
+    SET v_salt = fn_new_salt();
 
     INSERT INTO CUSTOMER (full_name, email, phone, password_hash, role)
     VALUES (p_full_name, v_email, p_phone,
@@ -194,6 +244,9 @@ BEGIN
     DECLARE v_role   VARCHAR(10);
     DECLARE v_stored VARCHAR(100);
     DECLARE v_token  CHAR(32);
+    DECLARE v_email  VARCHAR(150);
+    DECLARE v_fails  INT DEFAULT 0;
+    DECLARE v_salt   CHAR(16);
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_id = NULL;
 
     -- Logging in again always clears the old session first,
@@ -202,18 +255,41 @@ BEGIN
     WHERE connection_id = CONNECTION_ID()
        OR logged_in_at < NOW() - INTERVAL 1 DAY;
     SET @session_token = NULL;
+    SET v_email = LEFT(COALESCE(LOWER(TRIM(p_email)), ''), 150);
+
+    -- Lockout: 5 wrong passwords in 15 minutes (QA SEC-01)
+    DELETE FROM LOGIN_ATTEMPT WHERE attempted_at < NOW() - INTERVAL 1 DAY;
+    SELECT COUNT(*) INTO v_fails
+    FROM LOGIN_ATTEMPT
+    WHERE email = v_email
+      AND succeeded = FALSE
+      AND attempted_at > NOW() - INTERVAL 15 MINUTE;
+    IF v_fails >= 5 THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Too many wrong attempts. Try again in 15 minutes';
+    END IF;
 
     SELECT customer_id, full_name, role, password_hash
       INTO v_id, v_name, v_role, v_stored
     FROM CUSTOMER
-    WHERE email = LOWER(TRIM(p_email));
+    WHERE email = v_email;
 
     -- stored format = salt:hash
     IF v_id IS NULL
        OR p_password IS NULL
        OR fn_hash_password(SUBSTRING_INDEX(v_stored, ':', 1), p_password)
           <> SUBSTRING_INDEX(v_stored, ':', -1) THEN
+        INSERT INTO LOGIN_ATTEMPT (email, succeeded) VALUES (v_email, FALSE);
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Wrong email or password';
+    END IF;
+
+    -- Correct password: clear the failures, upgrade an old single-round hash
+    DELETE FROM LOGIN_ATTEMPT WHERE email = v_email AND succeeded = FALSE;
+    IF LEFT(v_stored, 1) <> 'k' THEN
+        SET v_salt = fn_new_salt();
+        UPDATE CUSTOMER
+           SET password_hash = CONCAT(v_salt, ':', fn_hash_password(v_salt, p_password))
+         WHERE customer_id = v_id;
     END IF;
 
     SET v_token = HEX(RANDOM_BYTES(16));
@@ -232,38 +308,6 @@ BEGIN
     DELETE FROM APP_SESSION WHERE connection_id = CONNECTION_ID();
     SET @session_token = NULL;
     SELECT 'Logged out' AS message;
-END$$
-
--- ---------------------------------------------------------------------
--- sp_dev_login_as(customer_id)   TESTS ONLY
---   Pretends that customer is logged in on this connection, without a
---   password, so test files can check the security rules.
---   NULL = log out. Refused for the app logins (ledger_customer,
---   ledger_admin), so it only works for developers (root).
--- ---------------------------------------------------------------------
-CREATE PROCEDURE sp_dev_login_as(IN p_customer_id INT)
-BEGIN
-    DECLARE v_role  VARCHAR(10) DEFAULT NULL;
-    DECLARE v_token CHAR(32);
-    DECLARE v_login VARCHAR(255) DEFAULT USER();
-
-    IF v_login NOT IN ('root@localhost', 'root@127.0.0.1', 'ledger_dev@localhost') THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'sp_dev_login_as is only for developers';
-    END IF;
-
-    DELETE FROM APP_SESSION WHERE connection_id = CONNECTION_ID();
-    SET @session_token = NULL;
-
-    IF p_customer_id IS NOT NULL THEN
-        SELECT role INTO v_role FROM CUSTOMER WHERE customer_id = p_customer_id;
-        IF v_role IS NULL THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Customer does not exist';
-        END IF;
-        SET v_token = HEX(RANDOM_BYTES(16));
-        INSERT INTO APP_SESSION (connection_id, session_token, customer_id, role)
-        VALUES (CONNECTION_ID(), v_token, p_customer_id, v_role);
-        SET @session_token = v_token;
-    END IF;
 END$$
 
 DELIMITER ;

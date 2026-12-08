@@ -13,7 +13,7 @@ BG = "#F5F7FA"
 CARD = "#FFFFFF"
 BORDER = "#E3E8EF"
 TEXT = "#14233A"
-MUTED = "#64748B"
+MUTED = "#526073"   # 6.0:1 on the page, 6.5:1 on cards (QA UI-05; was #64748B)
 SUCCESS = "#16A34A"
 WARNING = "#D97706"
 DANGER = "#DC2626"
@@ -285,7 +285,14 @@ button:disabled {{ opacity: 0.55; }}
 [data-baseweb="input"], [data-baseweb="select"] > div, [data-baseweb="textarea"] {{ border: 1px solid #CBD5E1 !important; }}
 [data-baseweb="input"] input, [data-baseweb="base-input"] input, [data-baseweb="textarea"] textarea {{ background: #fff !important; }}
 .stNumberInput button {{ background: #fff !important; }}
-[data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within {{ border-color: {TEAL} !important; }}
+[data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within {{ border-color: {TEAL} !important; box-shadow: 0 0 0 3px rgba(0,150,136,0.35) !important; }}
+/* QA UI-04: a visible 3 px focus ring for keyboard users on every control */
+button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, [role="radio"]:focus-visible,
+[role="checkbox"]:focus-visible, [data-baseweb="checkbox"] input:focus-visible + div, summary:focus-visible {{
+  outline: 3px solid {TEAL} !important; outline-offset: 2px !important; box-shadow: none !important;
+}}
+/* QA UI-05: captions are full-strength muted text, not 60 % opacity */
+[data-testid="stCaptionContainer"], .stCaption, small {{ color: {MUTED} !important; opacity: 1 !important; }}
 .stTextInput label p, .stNumberInput label p, .stSelectbox label p, .stDateInput label p, .stTextArea label p,
 .stRadio > label p, .stMultiSelect label p {{ font-size: 0.8rem; font-weight: 600; color: #334155; }}
 .stTabs [data-baseweb="tab-list"] {{ gap: 1.2rem; border-bottom: 1px solid {BORDER}; }}

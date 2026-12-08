@@ -28,3 +28,10 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Web app
+node_modules/
+web/dist/
+web/e2e-shots/
+web/*.tsbuildinfo
+*.tsbuildinfo

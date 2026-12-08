@@ -65,7 +65,7 @@ def render(user):
 
     ui.kpi_row([("Customers", f"{o['customers']:,}", "registered customers", "users", "navy"),
                 ("Open accounts", f"{o['accounts']:,}", f"{o['frozen']} frozen", "wallet", "blue"),
-                ("Customer deposits", money(o["customer_money"]), "sum of customer balances", "landmark", "teal"),
+                ("Customer balances", money(o["customer_money"]), "money held in customer accounts", "landmark", "teal"),
                 ("Transactions today", f"{o['today']:,}", money(o["today_amount"]), "activity", "amber")])
 
     left, side = st.columns([1.65, 1], gap="medium")
@@ -79,7 +79,7 @@ def render(user):
         ui.bar_chart([f"{r['day']:%a}" for r in vol],
                      [r["amount"] if metric == "Amount" else r["n"] for r in vol], highlight_last=True)
     with side, ui.card("bytype"):
-        ui.section("By type", "Last 30 days")
+        ui.section("By type", "Last 30 days, settlement legs excluded")
         rows = svc.by_type(date.today() - timedelta(days=29), date.today()) or []
         if rows:
             ui.progress_list([(txn_type_label(r["txn_type"]), r["amount"], f'{r["n"]} txns') for r in rows])

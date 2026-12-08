@@ -1,26 +1,32 @@
 # LedgerCore
 
-LedgerCore is a course-project banking application built with MySQL 8, Python, and Streamlit. Customers can open accounts, view activity and statements, and move money within or between banks. Administrative pages support cash-desk transactions, account actions, settlement, scheduled payments, and reconciliation.
+LedgerCore is a course-project banking application built with MySQL 8 and Python, with two interchangeable front ends over the same stored procedures: a **React web app** (`web/` + the FastAPI server in `api/`, the main UI) and the original **Streamlit app** (`app/`). Customers can open accounts, view activity and statements, and move money within or between banks. Administrative pages support cash-desk transactions, account actions, settlement, scheduled payments, and reconciliation.
 
 All posted money movements use the database procedures and double-entry ledger. `ACCOUNT.balance` is a cached balance maintained by `sp_post_entries`; ledger entries are append-only and reconciliation compares cached balances with ledger-derived balances.
 
-> **Educational demo only.** This project is not suitable for real banking or production use. The seeded credentials and the SHA-256 password scheme are for coursework.
+> **Educational demo only.** This project is not suitable for real banking or production use. The seeded credentials are for coursework, and the password scheme (salted SHA-256 stretched 50,000 rounds, inside MySQL) is stronger than before but is not Argon2/bcrypt.
+
+The latest QA pass, with every finding, its fix and the evidence, is in [`QA_TEST_REPORT.md`](QA_TEST_REPORT.md).
 
 ## Requirements
 
 - MySQL 8.0.16 or newer (the schema uses enforced `CHECK` constraints and MySQL 8 collations)
 - MySQL Workbench, or another MySQL client that supports stored routines and changing the SQL delimiter
-- Python 3.10+ and pip for the Streamlit app (tested with Python 3.13, Streamlit 1.46.0 and 1.68.0)
+- Python 3.10+ and pip for the API and the Streamlit app (tested with Python 3.13, Streamlit 1.46.0 and 1.68.0, FastAPI 0.116.1)
+- Node.js 20+ and npm for the React web app (tested with Node 22)
 
 ## Repository map
 
 ```text
 db/00_shared/       Base schema, starting data, and ledger tables
 db/10_group_a/      Posting, deposits/withdrawals, transfers, settlement, and scheduled payments
-db/20_group_b/      Authentication, account management, statements, and reconciliation
+db/20_group_b/      Authentication, account management, statements, reconciliation, QA hardening (211)
+db/90_dev/          Developer/test-only routines (sp_dev_login_as). Never deploy.
+api/                FastAPI server for the React app: one MySQL connection per signed-in session
+web/                React + TypeScript + Tailwind web app (LedgerCore design system), e2e test in web/e2e
 app/                Streamlit app and MySQL client helper
 sample_data/        Optional demonstration data (not starting data or test fixtures)
-tests/              SQL test suites
+tests/              SQL test suites and qa_regression_checks.py
 docs/               Procedure contract and repository workflow notes
 ```
 
@@ -54,15 +60,68 @@ Open and run these SQL files one at a time, in this order:
    - `208_sp_generate_statement.sql`
    - `209_sp_run_reconciliation.sql`
 8. [`db/20_group_b/210_workflow_requests.sql`](db/20_group_b/210_workflow_requests.sql) — creates the account-request table, view, and request procedures used by the customer and admin screens. It is safe to rerun on an existing LedgerCore database.
-9. [`db/20_group_b/299_security_roles.sql`](db/20_group_b/299_security_roles.sql) — run last. It creates the app views and least-privilege roles/logins, then grants access to the objects that exist. It preserves existing MySQL users, roles, and passwords while resetting and reapplying role privileges.
+9. [`db/20_group_b/211_qa_hardening.sql`](db/20_group_b/211_qa_hardening.sql) — adds date-range indexes and the hourly `ev_cleanup_sessions` event (removes `APP_SESSION` and `LOGIN_ATTEMPT` rows older than a day). Safe to rerun.
+10. [`db/20_group_b/299_security_roles.sql`](db/20_group_b/299_security_roles.sql) — run last. It creates the app views and least-privilege roles/logins, then grants access to the objects that exist. It preserves existing MySQL users, roles, and passwords while resetting and reapplying role privileges.
 
-For an existing database that already has the base implementation, run only steps 8 and 9, in that order. Do not rerun the earlier schema-creation scripts just to add the request workflow.
+For an existing database that already has the base implementation, run only steps 8, 9 and 10, in that order. Do not rerun the earlier schema-creation scripts just to add the request workflow.
+
+**Upgrading a database built before the QA fixes:** rerun `201` (adds `LOGIN_ATTEMPT`, the lockout and stronger hashing; it recreates `APP_SESSION`, so everyone is signed out — existing passwords keep working and are upgraded at next sign-in), then `101`, `104`, `109`, `202`, `208`, `210`, `211`, and `299` last. These only replace routines and add objects; no ledger rows or balances are touched.
+
+**Tests only:** after step 10, run [`db/90_dev/901_sp_dev_login_as.sql`](db/90_dev/901_sp_dev_login_as.sql) if a test needs `sp_dev_login_as`. It is not part of the application build.
+
+The event scheduler must be ON for `ev_cleanup_sessions` and the scheduled-payment event to run (see *Scheduled payments* below).
 
 The numbered files within Group A and Group B have dependencies; do not run the folders in arbitrary order. A successful SQL editor execution is not by itself verification—check the output and objects in Workbench.
 
-The starting admin login is `admin@ledgercore.pk` / `Admin#2026`. The database logins created by the optional security script use the demo passwords documented in that SQL file. Change or replace all demo credentials before any use beyond a local class demo.
+The starting admin login is `admin@ledgercore.pk` / `Admin#2026`. The database logins created by the security script use the demo passwords documented in that SQL file; both apps need them configured (they have no built-in defaults). Change or replace all demo credentials before any use beyond a local class demo.
 
-## Run the application
+## Run the React web app (main UI)
+
+Two processes: the API (Python) and, while developing, the Vite dev server. From the repository root:
+
+```powershell
+# 1. API — needs the two MySQL app logins from 299_security_roles.sql
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r api\requirements.txt
+Copy-Item api\.env.example api\.env     # then fill in LEDGERCORE_DB_CUSTOMER_PASSWORD / _ADMIN_PASSWORD
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --port 8000
+
+# 2. Web app, in a second terminal (development, hot reload on http://localhost:5173)
+Set-Location .\web
+npm install
+npm run dev
+```
+
+For a single-server demo, build the web app once (`npm run build` in `web/`) and open http://localhost:8000 — the API serves `web/dist`.
+
+There are **no default database passwords**: the API refuses to start until they are set in the environment or `api/.env` (git-ignored). Settings, all optional except the two passwords:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LEDGERCORE_DB_HOST` / `_PORT` / `_NAME` | `localhost` / `3306` / `ledgercore` | MySQL server |
+| `LEDGERCORE_DB_CUSTOMER_USER` / `_PASSWORD` | `ledger_customer` / — | customer app login |
+| `LEDGERCORE_DB_ADMIN_USER` / `_PASSWORD` | `ledger_admin` / — | admin app login |
+| `LEDGERCORE_TIME_ZONE` | `+05:00` | every connection runs `SET time_zone`, so "today" is the same everywhere |
+| `LEDGERCORE_IDLE_MINUTES` | `15` | a session with no request for this long is signed out (`sp_log_out`) and its connection closed |
+| `LEDGERCORE_LOGIN_PER_MINUTE` | `10` | sign-in/sign-up attempts per minute per IP |
+| `LEDGERCORE_COOKIE_SECURE` | `false` | set `true` behind HTTPS |
+| `LEDGERCORE_ALLOWED_ORIGINS` | `http://localhost:5173` | dev-server origin for CORS |
+
+How the API keeps the database's rules: each signed-in browser gets its **own** MySQL connection (the database ties a login to `CONNECTION_ID()`), held server-side behind an HttpOnly, SameSite=Strict cookie. Every money action calls the same stored procedures as the Streamlit app with an idempotency key; amounts travel as decimal strings, never floats. Writes need the `X-LedgerCore: 1` header (CSRF guard). See [`docs/ui_backend_dependencies.md`](docs/ui_backend_dependencies.md) for the endpoint-to-procedure map.
+
+### Tests for the web app and API
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r api\requirements-dev.txt playwright
+.\.venv\Scripts\python.exe -m pytest api\tests -q             # API, needs the DB env vars
+.\.venv\Scripts\python.exe tests\qa_regression_checks.py       # re-checks every QA database finding
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe web\e2e\e2e_web.py                  # browser end-to-end, API running on :8000
+```
+
+All three need a **disposable** database rebuilt from scratch and loaded with `sample_data`; they create customers and move demo money through the procedures. The regression checks and the e2e test read with a root login (`LEDGERCORE_TEST_ROOT_PASSWORD`) only to verify results.
+
+## Run the Streamlit app
 
 Quick start, from the repository root:
 
@@ -83,7 +142,7 @@ SQL tests create persistent fixtures; the B2 suite additionally commits statemen
 
 ### Test workflow
 
-1. Load the schema and all procedures above.
+1. Load the schema and all procedures above, then `db/90_dev/901_sp_dev_login_as.sql` (the SQL tests use it).
 2. Run [`tests/b2_unit_tests.sql`](tests/b2_unit_tests.sql) first, before customer accounts, transactions, statements, or reconciliation runs exist. In the **same Workbench connection**, explicitly execute `SET @b2_test_confirm_disposable = 1;` after confirming the database is disposable, then run the test file. The file does not set this opt-in itself. If the suite stops partway through, discard and rebuild the disposable database rather than trying to clean up its append-only ledger manually.
 3. Run [`tests/full_flow_test.sql`](tests/full_flow_test.sql) and [`tests/b1_unit_tests.sql`](tests/b1_unit_tests.sql) as needed, then run [`tests/a1_unit_tests.sql`](tests/a1_unit_tests.sql) last. Review each result set for `FAIL`; B1 may report `SKIP` for checks requiring optional security setup, and some tests leave uniquely tagged rows. The A1 and full-flow tests call global settlement, so do not run them while unrelated inter-bank transfers are pending.
 
@@ -99,6 +158,7 @@ The sample loader uses fictional `.invalid` email addresses and the demo-only cu
 
 ## Further documentation
 
+- [`QA_TEST_REPORT.md`](QA_TEST_REPORT.md) — QA findings, fixes, test results and changed files
 - [`docs/contract.md`](docs/contract.md) — implemented stored-procedure and ledger contract
 - [`docs/ui_backend_dependencies.md`](docs/ui_backend_dependencies.md) — UI features that need backend support, and backend issues found during UI testing
 - [`db/00_shared/README.md`](db/00_shared/README.md), [`db/10_group_a/README.md`](db/10_group_a/README.md), and [`db/20_group_b/README.md`](db/20_group_b/README.md) — group-level SQL notes

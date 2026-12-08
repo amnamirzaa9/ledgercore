@@ -21,15 +21,15 @@ def _form(kind, customer, cashier):
     amount_key = f"desk_{kind}_amount"
     quick = st.columns(4)
     for col, value in zip(quick, (1000, 5000, 10000, 25000)):
-        col.button(f"{value:,}", key=f"desk_q_{kind}_{value}", on_click=S.set_state, args=(amount_key, float(value)))
+        col.button(f"{value:,}", key=f"desk_q_{kind}_{value}", on_click=S.set_state, args=(amount_key, f"{value:,}"))
     with st.form(f"desk_{kind}_form", border=False):
-        amount = st.number_input("Amount (PKR)", min_value=0.0, step=500.0, format="%.2f", key=amount_key)
+        amount = st.text_input("Amount (PKR)", key=amount_key, placeholder="0.00", max_chars=16, help="Up to two decimals, e.g. 1,000.50")
         submitted = st.form_submit_button(verb, type="primary")
     if not submitted:
         return
     amt = to_amount(amount)
     if amt is None or amt <= 0:
-        st.error("Enter an amount greater than zero.")
+        st.error("Enter an amount greater than zero, with at most two decimals (max PKR 1,000,000,000).")
         return
     row = svc.desk_post(kind, customer["account_id"], amt, S.form_key(f"desk_{kind}"))
     if row is None:

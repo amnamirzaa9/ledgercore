@@ -1,8 +1,8 @@
 """Database and application configuration.
 
 Values come from (lowest to highest priority):
-  1. DEFAULT_SETTINGS below - the demo MySQL logins created by
-     db/20_group_b/299_security_roles.sql (coursework only)
+  1. DEFAULT_SETTINGS below - connection details only. There are NO default
+     passwords (QA SEC-03): put them in secrets.toml or the developer panel.
   2. app/.streamlit/secrets.toml  [mysql] section (git-ignored)
   3. Values typed into the developer panel on the login page
      (only shown when [app] developer_mode = true)
@@ -15,9 +15,10 @@ DEFAULT_SETTINGS = {
     "port": "3306",
     "database": "ledgercore",
     "customer_user": "ledger_customer",
-    "customer_password": "Customer#2026",
+    "customer_password": "",
     "admin_user": "ledger_admin",
-    "admin_password": "Admin#2026",
+    "admin_password": "",
+    "time_zone": "+05:00",
 }
 
 SETTING_LABELS = {
@@ -41,6 +42,12 @@ def db_settings():
             pass  # no secrets file: use the defaults
         st.session_state["db_settings"] = values
     return st.session_state["db_settings"]
+
+
+def missing_passwords(settings=None):
+    """Names of required secrets that are not set (the app refuses to connect)."""
+    s = settings or db_settings()
+    return [SETTING_LABELS[k] for k in ("customer_password", "admin_password") if not str(s.get(k) or "").strip()]
 
 
 def app_flag(name, default=False):

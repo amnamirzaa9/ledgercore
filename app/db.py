@@ -30,6 +30,9 @@ def connect(settings, user, password):
         autocommit=True,
         cursorclass=pymysql.cursors.DictCursor,
         connect_timeout=5,
+        # one clock for "today": daily limits, statements and history all use
+        # the database's CURDATE() in Pakistan time (QA SEC-07)
+        init_command="SET time_zone = '%s'" % settings.get("time_zone", "+05:00").replace("'", ""),
     )
 
 

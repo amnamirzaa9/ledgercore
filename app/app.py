@@ -19,7 +19,7 @@ ownership, roles) is enforced by the database.
 import streamlit as st
 
 st.set_page_config(page_title="LedgerCore", page_icon=":material/account_balance:", layout="wide",
-                   initial_sidebar_state="expanded")
+                   initial_sidebar_state="auto")
 
 from core import session as S  # noqa: E402
 from services import admin as admin_svc, customer as cust_svc  # noqa: E402
