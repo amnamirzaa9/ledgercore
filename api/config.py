@@ -22,7 +22,6 @@ class Settings:
     cookie_secure: bool     # True behind HTTPS
     allowed_origins: tuple  # dev server origins for CORS
     login_per_minute: int = 10  # sign-in / sign-up attempts per minute per IP (QA SEC-01)
-    ssl_ca: str = ""
 
 
 REQUIRED = ("LEDGERCORE_DB_CUSTOMER_PASSWORD", "LEDGERCORE_DB_ADMIN_PASSWORD")
@@ -47,12 +46,8 @@ def load() -> Settings:
         raise RuntimeError("Missing settings: " + ", ".join(missing) +
                            ". Set them in the environment or in api/.env (see api/.env.example).")
     e = os.environ.get
-    host = e("LEDGERCORE_DB_HOST", "localhost")
-    ssl_ca = e("LEDGERCORE_DB_SSL_CA", "")
-    if host.lower() not in ("localhost", "127.0.0.1", "::1") and not ssl_ca:
-        raise RuntimeError("LEDGERCORE_DB_SSL_CA is required for non-local MySQL connections.")
     return Settings(
-        host=host,
+        host=e("LEDGERCORE_DB_HOST", "localhost"),
         port=int(e("LEDGERCORE_DB_PORT", "3306")),
         database=e("LEDGERCORE_DB_NAME", "ledgercore"),
         customer_user=e("LEDGERCORE_DB_CUSTOMER_USER", "ledger_customer"),
@@ -64,5 +59,4 @@ def load() -> Settings:
         cookie_secure=e("LEDGERCORE_COOKIE_SECURE", "false").lower() == "true",
         allowed_origins=tuple(o for o in e("LEDGERCORE_ALLOWED_ORIGINS", "http://localhost:5173").split(",") if o),
         login_per_minute=int(e("LEDGERCORE_LOGIN_PER_MINUTE", "10")),
-        ssl_ca=ssl_ca,
     )

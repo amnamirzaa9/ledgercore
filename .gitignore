@@ -17,8 +17,6 @@ dist/
 .env.*
 !.env.example
 **/secrets.toml
-/install_prod.local.sql
-/db/20_group_b/299_security_roles_prod.local.sql
 
 # IDE
 .vscode/
