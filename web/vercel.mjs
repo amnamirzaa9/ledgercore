@@ -35,3 +35,7 @@ export const config = {
     },
   ],
 };
+
+// Keep a default export as well for Vercel CLI/runtime versions that read
+// programmatic configuration from the module default export.
+export default config;
