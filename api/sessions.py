@@ -10,12 +10,15 @@ So each session keeps its own connection for its whole life:
     request, or when the connection drops (QA UI-02, UI-03).
 The browser only holds a random session id in an HttpOnly cookie.
 """
+import logging
 import secrets
 import threading
 import time
 from dataclasses import dataclass, field
 
 from . import dbx
+
+log = logging.getLogger("ledgercore.api")
 
 COOKIE = "lc_session"
 
@@ -58,7 +61,7 @@ class SessionStore:
                 try:
                     dbx.call(conn, "sp_log_out")
                 except Exception:
-                    pass
+                    log.warning("Could not clear the customer database session before reopening as admin", exc_info=True)
                 _close(conn)
                 conn = self._open(admin=True)
                 user = dbx.call(conn, "sp_log_in", email, password)[0][0]
@@ -74,7 +77,9 @@ class SessionStore:
         conn = self._open()
         try:
             res = dbx.call(conn, "sp_sign_up", full_name, email, phone, password)
-            return res[0][0]["customer_id"] if res and res[0] else None
+            if not res or not res[0] or not isinstance(res[0][0], dict) or "customer_id" not in res[0][0]:
+                raise RuntimeError("sp_sign_up returned no customer id")
+            return res[0][0]["customer_id"]
         finally:
             _close(conn)
 
@@ -107,7 +112,7 @@ class SessionStore:
                 try:
                     dbx.call(sess.conn, "sp_log_out")
                 except Exception:
-                    pass
+                    log.warning("Could not clear the database session during logout", exc_info=True)
                 _close(sess.conn)
 
     def count(self):
@@ -131,4 +136,4 @@ def _close(conn):
     try:
         conn.close()
     except Exception:
-        pass
+        log.warning("Could not close a database connection", exc_info=True)

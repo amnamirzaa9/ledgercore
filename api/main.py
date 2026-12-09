@@ -14,6 +14,7 @@ Rules this file keeps:
   * Amounts are decimal strings in and out. Never floats.
 """
 import time
+import logging
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
@@ -21,6 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -89,6 +91,20 @@ async def http_error(_req, exc):
     return JSONResponse(body, status_code=exc.status_code)
 
 
+@app.exception_handler(RequestValidationError)
+async def request_validation_error(_req, _exc):
+    return JSONResponse(
+        {"code": "validation", "message": "Invalid request. Check the provided fields."},
+        status_code=422,
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_req, exc):
+    status, body = translate(exc)
+    return JSONResponse(body, status_code=status)
+
+
 # -------------------------------------------------------------------- guards
 def csrf(request: Request):
     """Writes must carry a custom header. Browsers can't send it cross-site
@@ -131,19 +147,19 @@ def require_customer(sess=Depends(session)):
 
 def run(sess, fn):
     """Use the session's own connection, one request at a time."""
-    with sess.lock:
-        store.touch(sess)
-        try:
+    try:
+        with sess.lock:
+            store.touch(sess)
             return fn(sess.conn)
-        except dbx.Error as error:
-            if dbx.code(error) in dbx.CONNECTION_LOST:
-                store.end(sess.sid)
-                raise HTTPException(401, {"code": "session_ended",
-                                          "message": "The connection to the bank was lost. Sign in again."})
-            status, body = translate(error)
-            raise HTTPException(status, body)
-        except AmountError as error:
-            raise HTTPException(422, {"code": "invalid", "message": str(error)})
+    except dbx.Error as error:
+        if dbx.code(error) in dbx.CONNECTION_LOST:
+            store.end(sess.sid)
+            raise HTTPException(401, {"code": "session_ended",
+                                      "message": "The connection to the bank was lost. Sign in again."})
+        status, body = translate(error)
+        raise HTTPException(status, body)
+    except AmountError as error:
+        raise HTTPException(422, {"code": "invalid", "message": str(error)})
 
 
 def first(rows):
@@ -152,11 +168,44 @@ def first(rows):
 
 def call1(conn, proc, *args):
     res = dbx.call(conn, proc, *args)
-    return dict(res[0][0]) if res and res[0] else {}
+    if not res or not res[0] or not isinstance(res[0][0], dict):
+        raise RuntimeError(f"{proc} returned no result row")
+    return dict(res[0][0])
+
+
+def call_void(conn, proc, *args):
+    dbx.call(conn, proc, *args)
+
+
+def body_text(body, field, max_length, optional=False):
+    value = body.get(field)
+    if value is None and optional:
+        return ""
+    if not isinstance(value, str) or len(value) > max_length:
+        raise HTTPException(422, {"code": "validation", "message": f"{field} must be text of at most {max_length} characters."})
+    return value
+
+
+def body_id(body, field):
+    value = body.get(field)
+    if isinstance(value, bool):
+        value = None
+    elif isinstance(value, str):
+        value = value.strip()
+        if not value.isascii() or not value.isdigit():
+            value = None
+    elif not isinstance(value, int):
+        value = None
+    if value is None or int(value) <= 0 or int(value) > 2_147_483_647:
+        raise HTTPException(422, {"code": "validation", "message": f"{field} must be a positive integer."})
+    return int(value)
 
 
 def need_key(body):
-    key = str(body.get("key") or "").strip()
+    key = body.get("key")
+    if not isinstance(key, str):
+        raise HTTPException(422, {"code": "invalid", "message": "A request key is required."})
+    key = key.strip()
     if not (8 <= len(key) <= 64):
         raise HTTPException(422, {"code": "invalid", "message": "A request key is required."})
     return key
@@ -164,30 +213,54 @@ def need_key(body):
 
 def parse_day(raw, name):
     try:
-        return date.fromisoformat(str(raw))
-    except Exception:
+        if not isinstance(raw, str):
+            raise ValueError
+        return date.fromisoformat(raw)
+    except ValueError:
         raise HTTPException(422, {"code": "invalid", "message": f"{name} must be a date like 2026-12-07"})
 
 
 # ---------------------------------------------------------------------- auth
+
 @app.post("/api/auth/login", dependencies=[Depends(csrf), Depends(rate_limit_login)])
 def login(response: Response, body: dict = Body(...)):
-    email, password = str(body.get("email") or "")[:150], str(body.get("password") or "")[:100]
+    email = body_text(body, "email", 150)
+    password = body_text(body, "password", 100)
+
     try:
         sess = store.sign_in(email, password)
-    except Exception as error:   # noqa: BLE001 - translated below
+    except Exception as error:  # noqa: BLE001
+        if isinstance(error, dbx.Error) and dbx.code(error) == 1644:
+            message = dbx.message(error)
+            if message == "Wrong email or password":
+                raise HTTPException(401, {"code": "invalid_credentials", "message": "Email or password is incorrect."})
+            if message.startswith("Too many wrong attempts."):
+                raise HTTPException(429, {"code": "rate", "message": message})
+        logging.getLogger("ledgercore.api").exception("Login failed")
         status, data = translate(error)
-        raise HTTPException(status, data)
-    response.set_cookie(COOKIE, sess.sid, httponly=True, samesite="strict", secure=settings.cookie_secure,
-                        max_age=60 * 60 * 12, path="/")
+        raise HTTPException(status_code=status, detail=data)
+
+    response.set_cookie(
+        COOKIE,
+        sess.sid,
+        httponly=True,
+        samesite="strict",
+        secure=settings.cookie_secure,
+        max_age=60 * 60 * 12,
+        path="/"
+    )
     return clean({"user": sess.user})
+
 
 
 @app.post("/api/auth/register", dependencies=[Depends(csrf), Depends(rate_limit_login)])
 def register(body: dict = Body(...)):
+    full_name = body_text(body, "full_name", 100)
+    email = body_text(body, "email", 150)
+    phone = body_text(body, "phone", 20, optional=True)
+    password = body_text(body, "password", 100)
     try:
-        cid = store.sign_up(str(body.get("full_name") or "")[:100], str(body.get("email") or "")[:150],
-                            str(body.get("phone") or "")[:20] or None, str(body.get("password") or "")[:100])
+        cid = store.sign_up(full_name, email, phone or None, password)
     except Exception as error:   # noqa: BLE001
         status, data = translate(error)
         raise HTTPException(status, data)
@@ -197,7 +270,8 @@ def register(body: dict = Body(...)):
 @app.post("/api/auth/logout", dependencies=[Depends(csrf)])
 def logout(request: Request, response: Response):
     store.end(request.cookies.get(COOKIE))
-    response.delete_cookie(COOKIE, path="/")
+    response.delete_cookie(COOKIE, path="/", httponly=True,
+                           secure=settings.cookie_secure, samesite="strict")
     return {"ok": True}
 
 
@@ -255,7 +329,7 @@ def my_accounts(sess=Depends(require_customer)):
 @app.post("/api/me/accounts")
 def open_account(body: dict = Body(...), sess=Depends(require_customer)):
     return ok(run(sess, lambda c: call1(c, "sp_open_account", sess.user["customer_id"],
-                                         int(body.get("bank_id") or 0), int(body.get("account_type_id") or 0))), 201)
+                                         body_id(body, "bank_id"), body_id(body, "account_type_id"))), 201)
 
 
 @app.get("/api/me/activity")
@@ -292,7 +366,7 @@ def transfer(body: dict = Body(...), sess=Depends(require_customer)):
     key = need_key(body)
     amount = parse_amount(body.get("amount"))
     to_number = account_number(body.get("to_number"))
-    from_id = int(body.get("from_id") or 0)
+    from_id = body_id(body, "from_id")
 
     def go(c):
         mine = first(dbx.query(c, "SELECT account_id, account_number, bank_name FROM v_my_accounts WHERE account_id = %s", (from_id,)))
@@ -326,17 +400,17 @@ def cash_request(kind: str, body: dict = Body(...), sess=Depends(require_custome
         raise HTTPException(404, {"code": "not_found", "message": "Unknown request type."})
     key, amount = need_key(body), parse_amount(body.get("amount"))
     proc = "sp_submit_deposit_request" if kind == "deposit" else "sp_submit_withdrawal_request"
-    return ok(run(sess, lambda c: call1(c, proc, int(body.get("account_id") or 0), amount, key)), 201)
+    return ok(run(sess, lambda c: call1(c, proc, body_id(body, "account_id"), amount, key)), 201)
 
 
 @app.delete("/api/me/requests/{request_id}")
 def cancel_request(request_id: int, sess=Depends(require_customer)):
-    return ok(run(sess, lambda c: call1(c, "sp_cancel_account_request", request_id)))
+    return ok(run(sess, lambda c: call_void(c, "sp_cancel_account_request", request_id)))
 
 
 @app.post("/api/me/accounts/{account_id}/freeze")
 def freeze_mine(account_id: int, sess=Depends(require_customer)):
-    return ok(run(sess, lambda c: call1(c, "sp_freeze_account", account_id)))
+    return ok(run(sess, lambda c: call_void(c, "sp_freeze_account", account_id)))
 
 
 @app.post("/api/me/accounts/{account_id}/unfreeze-request")
@@ -420,12 +494,12 @@ def account(account_id: int, sess=Depends(require_admin)):
 
 @app.post("/api/admin/accounts/{account_id}/freeze")
 def admin_freeze(account_id: int, sess=Depends(require_admin)):
-    return ok(run(sess, lambda c: call1(c, "sp_freeze_account", account_id)))
+    return ok(run(sess, lambda c: call_void(c, "sp_freeze_account", account_id)))
 
 
 @app.post("/api/admin/accounts/{account_id}/close")
 def admin_close(account_id: int, sess=Depends(require_admin)):
-    return ok(run(sess, lambda c: call1(c, "sp_close_account", account_id)))
+    return ok(run(sess, lambda c: call_void(c, "sp_close_account", account_id)))
 
 
 @app.get("/api/admin/transactions")
@@ -463,8 +537,8 @@ def requests_list(status: str = "PENDING", sess=Depends(require_admin)):
 
 @app.post("/api/admin/requests/{request_id}/review")
 def review(request_id: int, body: dict = Body(...), sess=Depends(require_admin)):
-    action = str(body.get("action") or "").upper()
-    reason = (str(body.get("reason") or "").strip() or None)
+    action = body_text(body, "action", 10).upper()
+    reason = (body_text(body, "reason", 255, optional=True).strip() or None)
     if reason and len(reason) > 255:
         raise HTTPException(422, {"code": "invalid", "message": "Keep the reason under 255 characters."})
     return ok(run(sess, lambda c: call1(c, "sp_review_account_request", request_id, action, reason)))
@@ -490,10 +564,11 @@ def desk_post(kind: str, body: dict = Body(...), sess=Depends(require_admin)):
         raise HTTPException(404, {"code": "not_found", "message": "Unknown cash action."})
     key, amount = need_key(body), parse_amount(body.get("amount"))
     proc = "sp_deposit" if kind == "deposit" else "sp_withdraw"
+    account_id = body_id(body, "account_id")
 
     def go(c):
-        res = call1(c, proc, int(body.get("account_id") or 0), amount, key)
-        res["balance"] = first(dbx.query(c, "SELECT balance FROM ACCOUNT WHERE account_id = %s", (int(body.get("account_id") or 0),)))["balance"]
+        res = call1(c, proc, account_id, amount, key)
+        res["balance"] = first(dbx.query(c, "SELECT balance FROM ACCOUNT WHERE account_id = %s", (account_id,)))["balance"]
         return res
     return ok(run(sess, go), 201)
 
@@ -513,7 +588,7 @@ def settlement_run(sess=Depends(require_admin)):
 
 @app.post("/api/admin/transfers/{txn_id}/fail")
 def fail_transfer(txn_id: int, body: dict = Body(...), sess=Depends(require_admin)):
-    reason = str(body.get("reason") or "").strip()[:255]
+    reason = body_text(body, "reason", 255).strip()
     if not reason:
         raise HTTPException(422, {"code": "invalid", "message": "Add a reason."})
     return ok(run(sess, lambda c: call1(c, "sp_fail_transfer", txn_id, reason)))
@@ -575,5 +650,14 @@ if DIST.exists():
     def spa(path: str):
         if path.startswith("api/"):
             raise HTTPException(404, {"code": "not_found", "message": "Not found."})
-        f = DIST / path
-        return FileResponse(f if path and f.is_file() else DIST / "index.html")
+        return FileResponse(spa_file(DIST, path))
+
+
+def spa_file(root: Path, path: str) -> Path:
+    root = root.resolve()
+    candidate = (root / path).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        candidate = root / "index.html"
+    return candidate if candidate.is_file() else root / "index.html"

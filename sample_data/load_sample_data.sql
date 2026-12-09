@@ -29,6 +29,7 @@ main_block: BEGIN
     DECLARE v_ubl_bank_id INT;
     DECLARE v_demo_customer_count INT DEFAULT 0;
     DECLARE v_demo_transaction_count INT DEFAULT 0;
+    DECLARE v_admin_session BOOLEAN DEFAULT FALSE;
 
     DECLARE account_cursor CURSOR FOR
         SELECT c.customer_id, b.bank_id, t.account_type_id
@@ -47,6 +48,13 @@ main_block: BEGIN
         ORDER BY wanted.email, wanted.bank_code, wanted.type_name;
 
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_done = TRUE;
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        IF v_admin_session THEN
+            CALL sp_log_out();
+        END IF;
+        RESIGNAL;
+    END;
 
     IF DATABASE() <> 'ledgercore' THEN
         SIGNAL SQLSTATE '45000'
@@ -362,6 +370,11 @@ main_block: BEGIN
         CALL sp_sign_up('Amina Saleh', 'amina.saleh@demo.invalid', NULL, 'LedgerDemo#2026');
     END IF;
 
+    -- Money procedures require a valid authenticated role on this connection.
+    -- Use the seeded demo administrator for setup, then always close that session.
+    CALL sp_log_in('admin@ledgercore.pk', 'Admin#2026');
+    SET v_admin_session = TRUE;
+
     OPEN account_cursor;
     account_loop: LOOP
         FETCH account_cursor INTO v_customer_id, v_bank_id, v_type_id;
@@ -513,6 +526,9 @@ main_block: BEGIN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'Post-load verification failed: ledger and cached balances do not reconcile';
     END IF;
+
+    CALL sp_log_out();
+    SET v_admin_session = FALSE;
 
 END$$
 

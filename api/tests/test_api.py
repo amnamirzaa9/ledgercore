@@ -67,8 +67,8 @@ def test_csrf_header_required(client):
 
 def test_wrong_password_is_generic(client):
     r = client.post("/api/auth/login", json={"email": "maya.rafiq@demo.invalid", "password": "nope"}, headers=H)
-    assert r.status_code == 422
-    assert "Wrong email or password" in r.json()["message"]
+    assert r.status_code == 401
+    assert "incorrect" in r.json()["message"].lower()
 
 
 def test_cookie_is_httponly_strict(client):

@@ -94,16 +94,23 @@ npm run dev
 
 For a single-server demo, build the web app once (`npm run build` in `web/`) and open http://localhost:8000 — the API serves `web/dist`.
 
-There are **no default database passwords**: the API refuses to start until they are set in the environment or `api/.env` (git-ignored). Settings, all optional except the two passwords:
+There are **no default database passwords**: the API refuses to start until
+they are set in the environment or `api/.env` (git-ignored). For non-local
+MySQL connections, also set `LEDGERCORE_DB_SSL_CA`; the API rejects remote
+connections without CA-chain validation. Hostname verification is currently
+disabled for the Railway TCP Proxy certificate mismatch; see
+[`deploy.md`](deploy.md) and [`docs/production_database_setup.md`](docs/production_database_setup.md)
+for this remaining transport-security limitation. Other settings are optional:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `LEDGERCORE_DB_HOST` / `_PORT` / `_NAME` | `localhost` / `3306` / `ledgercore` | MySQL server |
 | `LEDGERCORE_DB_CUSTOMER_USER` / `_PASSWORD` | `ledger_customer` / — | customer app login |
 | `LEDGERCORE_DB_ADMIN_USER` / `_PASSWORD` | `ledger_admin` / — | admin app login |
+| `LEDGERCORE_DB_SSL_CA` | — | CA certificate path; required for non-local MySQL and enables TLS certificate-chain verification (hostname verification is currently disabled for the Railway proxy) |
 | `LEDGERCORE_TIME_ZONE` | `+05:00` | every connection runs `SET time_zone`, so "today" is the same everywhere |
 | `LEDGERCORE_IDLE_MINUTES` | `15` | a session with no request for this long is signed out (`sp_log_out`) and its connection closed |
-| `LEDGERCORE_LOGIN_PER_MINUTE` | `10` | sign-in/sign-up attempts per minute per IP |
+| `LEDGERCORE_LOGIN_PER_MINUTE` | `10` | sign-in/sign-up attempts per minute per socket peer; behind a reverse proxy, multiple visitors may share that peer |
 | `LEDGERCORE_COOKIE_SECURE` | `false` | set `true` behind HTTPS |
 | `LEDGERCORE_ALLOWED_ORIGINS` | `http://localhost:5173` | dev-server origin for CORS |
 
@@ -119,7 +126,7 @@ How the API keeps the database's rules: each signed-in browser gets its **own** 
 .\.venv\Scripts\python.exe web\e2e\e2e_web.py                  # browser end-to-end, API running on :8000
 ```
 
-All three need a **disposable** database rebuilt from scratch and loaded with `sample_data`; they create customers and move demo money through the procedures. The regression checks and the e2e test read with a root login (`LEDGERCORE_TEST_ROOT_PASSWORD`) only to verify results.
+The API integration tests, regression checks, and e2e test need a **disposable** database rebuilt from scratch and loaded with `sample_data`; they create customers and move demo money through the procedures. The API connection/safety unit tests also run without database credentials. The regression checks and the e2e test read with a root login (`LEDGERCORE_TEST_ROOT_PASSWORD`) only to verify results.
 
 ## Run the Streamlit app
 
@@ -148,7 +155,7 @@ SQL tests create persistent fixtures; the B2 suite additionally commits statemen
 
 ### Optional demo workflow
 
-For a separate demonstration dataset, use a fresh local `ledgercore` setup, log out all app sessions, and run [`sample_data/load_sample_data.sql`](sample_data/load_sample_data.sql) as a developer database login. Do not run it in the test database: its preflight rejects non-demo customer, transaction, statement, and reconciliation data, and it calls global settlement. To switch a disposable database from tests to demo data, rebuild it with `001_core_tables.sql` and reload the setup files first. The sample loader is not part of database setup or any test file.
+For a separate demonstration dataset, use a fresh local `ledgercore` setup, log out all app sessions, and run [`sample_data/load_sample_data.sql`](sample_data/load_sample_data.sql) as a developer database login. The loader signs in as the seeded application administrator while opening accounts and posting demo transactions, then logs out; load the samples before rotating that application's `admin@ledgercore.pk` password. Do not run it in the test database: its preflight rejects non-demo customer, transaction, statement, and reconciliation data, and it calls global settlement. To switch a disposable database from tests to demo data, rebuild it with `001_core_tables.sql` and reload the setup files first. The sample loader is not part of database setup or any test file.
 
 The sample loader uses fictional `.invalid` email addresses and the demo-only customer password `LedgerDemo#2026`. It does not update existing customer rows or reset passwords; if reserved demo identities exist without a sample transaction marker, it stops for manual review. Account IDs and generated account numbers differ between fresh installs; running a completed load again reuses its customers, accounts, transaction idempotency keys, statements, and scheduled payment instead of duplicating them, while the database remains sample-only and has no reconciliation run or unrelated records. The scheduled payment is future-dated and is not posted by the loader. Reconciliation is also not run automatically; use the admin page when demonstrating it. The loader's procedures commit some steps internally, so the load is not all-or-nothing. If it stops, do not delete ledger rows or change balances manually; review the reported error and database state before retrying or rebuilding the disposable demo database. A failure before the first sample transaction is posted may require rebuilding the demo database before retrying.
 
@@ -160,6 +167,7 @@ The sample loader uses fictional `.invalid` email addresses and the demo-only cu
 
 - [`QA_TEST_REPORT.md`](QA_TEST_REPORT.md) — QA findings, fixes, test results and changed files
 - [`docs/contract.md`](docs/contract.md) — implemented stored-procedure and ledger contract
+- [`docs/production_database_setup.md`](docs/production_database_setup.md) — Railway MySQL demo setup, TLS, credentials, and installer order
 - [`docs/ui_backend_dependencies.md`](docs/ui_backend_dependencies.md) — UI features that need backend support, and backend issues found during UI testing
 - [`db/00_shared/README.md`](db/00_shared/README.md), [`db/10_group_a/README.md`](db/10_group_a/README.md), and [`db/20_group_b/README.md`](db/20_group_b/README.md) — group-level SQL notes
 - [`docs/github_setup.md`](docs/github_setup.md) — repository collaboration workflow

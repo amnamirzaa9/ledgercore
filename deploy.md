@@ -20,95 +20,18 @@ API restart will sign out active users.
 
 ## 1. Prepare MySQL
 
-Provision a **new, dedicated** MySQL 8.0.16+ database for the demo. Allow
-connections only from the API host, preferably over the provider's private
-network. Do not expose MySQL to the public internet.
+For the Railway MySQL + Render API demo, follow
+[`docs/production_database_setup.md`](docs/production_database_setup.md).
+That guide covers the public TCP proxy, persistent storage, TLS verification,
+separate remote application accounts, private password placeholders, and the
+destructive installer.
 
-The API opens one MySQL connection per signed-in browser, plus short-lived
-connections for sign-up and sign-in. Set database connection limits with that
-in mind.
-
-### Configure database accounts
-
-The SQL script `db/20_group_b/299_security_roles.sql` creates the application
-database users with `@localhost` host restrictions and demo passwords. For a
-remote MySQL service, the API cannot use those `@localhost` accounts. Use a
-private, untracked deployment copy of this SQL file and the installer:
-
-1. Copy `install_all.sql` to `install_prod.sql` and copy
-   `db/20_group_b/299_security_roles.sql` to a separate private SQL file.
-2. In the private security-script copy, replace the demo passwords with
-   strong, unique values and replace **every** `@localhost` occurrence for
-   `ledger_customer` and `ledger_admin` with the API host's permitted source
-   host/IP. Keep account definitions, role grants, and default-role statements
-   consistent. Prefer a stable API egress IP or private network. If the
-   provider requires a wildcard host, use it only with a strict database
-   network allowlist.
-3. In `install_prod.sql`, change the `SOURCE` path for `299_security_roles.sql`
-   to the private copy and remove the final sample-data `SOURCE` line.
-4. Keep both copies out of source control and remove them after installation.
-   Store the resulting MySQL passwords in the API host's environment, not in
-   Vercel or source control.
-
-If these MySQL users already exist, `CREATE USER IF NOT EXISTS` will not change
-their passwords. Update the MySQL accounts separately and keep the API
-environment values in sync.
-
-The API's current MySQL connection helper does not configure TLS options. Do
-not send database credentials over an untrusted public network or use a
-TLS-required database endpoint until TLS support is added and verified. Use a
-trusted private network for a synthetic-data demo.
-
-### Run the install scripts
-
-`install_all.sql` is for a **fresh, disposable install only**:
-
-- It sources `db/00_shared/001_core_tables.sql`, which drops and recreates the
-  entire `ledgercore` database. It is not an upgrade script.
-- Its final line loads `sample_data/load_sample_data.sql`, which inserts demo
-  users and transactions and calls global settlement.
-- It requires a privileged MySQL account that can create databases, tables,
-  routines, triggers, events, roles, users, and grants. Use a deployment
-  administrator account; the API users do not have these privileges.
-
-For a real production database or an existing database, **do not run
-`install_all.sql` as-is**. Back up the database, follow the upgrade/setup
-instructions in the root `README.md`, and omit the sample-data loader. For a
-fresh synthetic-data deployment, prepare the private copies described above
-and confirm the target database contains nothing you need before running them.
-
-To run either installer in the MySQL command-line client, start the client
-with the repository root as its working directory so the relative `SOURCE`
-paths resolve. For example, open a terminal in the repository root and
-connect to the target server:
-
-```sh
-mysql --host=DB_HOST --port=3306 --user=DB_DEPLOY_ADMIN --password
-```
-
-Replace `DB_HOST` and `DB_DEPLOY_ADMIN` with the actual MySQL endpoint and
-deployment-administrator account. Enter the administrator password at the
-prompt, then run one of these commands:
-
-```text
-SOURCE install_all.sql;
-```
-
-Use that command **only for a disposable database where demo sample data is
-wanted**. For a fresh synthetic-data deployment without sample fixtures, run
-the edited copy instead:
-
-```text
-SOURCE install_prod.sql;
-```
-
-Review the output and stop if any script reports an error; do not continue
-with a partially installed database.
-
-`db/00_shared/009_starting_data.sql` also seeds the application administrator
-`admin@ledgercore.pk` with the known password `Admin#2026`. The repository has
-no supported administrator password-reset workflow. Do not treat this seeded
-account as a production credential or use this application for real users.
+`install_prod.sql` is specifically for a **fresh, disposable synthetic demo
+database** and includes `sample_data/load_sample_data.sql` once at the end.
+Both `install_prod.sql` and `install_all.sql` source
+`001_core_tables.sql`, which drops and recreates the complete `ledgercore`
+database; neither is an upgrade script. Never run either installer against a
+database containing records you need to preserve.
 
 The database creates scheduled-payment and cleanup events. The MySQL server's
 event scheduler must be enabled for them to run; managed providers may restrict
@@ -135,20 +58,28 @@ Set these variables in the backend provider's secret/environment settings:
 
 | Variable | Production value |
 |---|---|
-| `LEDGERCORE_DB_HOST` | MySQL private hostname or approved endpoint |
-| `LEDGERCORE_DB_PORT` | MySQL port, usually `3306` |
+| `LEDGERCORE_DB_HOST` | Railway TCP proxy hostname for the Render connection |
+| `LEDGERCORE_DB_PORT` | Railway TCP proxy port |
 | `LEDGERCORE_DB_NAME` | `ledgercore` |
 | `LEDGERCORE_DB_CUSTOMER_USER` | `ledger_customer` (or the configured MySQL account name) |
-| `LEDGERCORE_DB_CUSTOMER_PASSWORD` | The matching MySQL password set in `299_security_roles.sql` |
+| `LEDGERCORE_DB_CUSTOMER_PASSWORD` | The matching password in the private production security-script copy |
 | `LEDGERCORE_DB_ADMIN_USER` | `ledger_admin` (or the configured MySQL account name) |
-| `LEDGERCORE_DB_ADMIN_PASSWORD` | The matching MySQL password set in `299_security_roles.sql` |
+| `LEDGERCORE_DB_ADMIN_PASSWORD` | The matching password in the private production security-script copy |
+| `LEDGERCORE_DB_SSL_CA` | Render secret-file path to a trusted MySQL CA; enables CA-chain verification |
 | `LEDGERCORE_TIME_ZONE` | The intended database/application timezone, e.g. `+05:00` |
 | `LEDGERCORE_IDLE_MINUTES` | `15`, or the desired inactive-session timeout |
 | `LEDGERCORE_LOGIN_PER_MINUTE` | `10`, or the desired per-IP sign-in limit |
 | `LEDGERCORE_COOKIE_SECURE` | `true` when served behind HTTPS |
-| `LEDGERCORE_ALLOWED_ORIGINS` | Comma-separated Vercel production and custom-domain origins, with no spaces or trailing slash |
+| `LEDGERCORE_ALLOWED_ORIGINS` | Browser origins allowed when calling the API directly; not needed by the same-origin Vercel proxy |
 
 Both database passwords are required; the API refuses to start without them.
+For Railway's external TCP proxy, also set `LEDGERCORE_DB_SSL_CA` to the CA
+file path. The current connector verifies the certificate chain but has
+hostname verification disabled because the Railway proxy certificate did not
+match the configured proxy hostname. This is a known security limitation, not
+fully verified TLS. Use only synthetic demo data. The long-term fix is a stable
+database endpoint whose certificate SAN matches its hostname, then enable
+hostname verification and confirm the handshake before public use.
 `LEDGERCORE_DB_ADMIN_PASSWORD` is the password for the **MySQL login**
 `ledger_admin`, not the web-app administrator's password. Do not put database
 credentials in Vercel `VITE_*` variables: Vite variables are public in the
@@ -171,36 +102,32 @@ Create a Vercel project connected to this repository and set:
 - **Node.js:** 20 or newer (Node 22 is the tested version)
 
 The web app calls `/api/...` on its own origin and uses same-origin cookies.
-Proxy those requests through Vercel to the deployed API. Add
-`web/vercel.json` with the following content, replacing the destination with
-the backend's HTTPS origin:
+The programmatic Vercel config in `web/vercel.mjs` proxies `/api/*` to the API
+and sends all other paths to `index.html`, so both API calls and direct refresh
+on React routes work. Set this environment variable in Vercel for every
+environment that should deploy:
 
-```json
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [
-    {
-      "source": "/api/:path*",
-      "destination": "https://YOUR_API_HOST.example.com/api/:path*"
-    },
-    {
-      "source": "/(.*)",
-      "destination": "/index.html"
-    }
-  ]
-}
-```
+| Variable | Value |
+|---|---|
+| `LEDGERCORE_API_ORIGIN` | API's public HTTPS origin only, e.g. `https://api.example.com` (no path, credentials, query, or route) |
 
-Keep the API rewrite before the SPA fallback. The proxy keeps browser requests
-on the Vercel origin, which is important because the UI uses an HttpOnly,
-SameSite=Strict session cookie and `credentials: "same-origin"`. Add the
-production Vercel URL and any custom UI domain to
-`LEDGERCORE_ALLOWED_ORIGINS` on the API host.
+The config rejects a missing, non-HTTPS, or malformed origin rather than
+silently sending API requests to the SPA. `LEDGERCORE_API_ORIGIN` is used by
+Vercel's config and is not a `VITE_*` browser variable. Do not add database
+passwords, API secrets, or MySQL credentials to Vercel. The frontend client
+uses only relative `/api` paths; do not set `VITE_API_URL`.
 
-No Vercel environment variables are required by the current web client. Do not
-add database passwords, API secrets, or MySQL credentials to the Vercel
-project. If preview deployments use the same rewrite, they will call the
-configured backend too; do not use production customer data for previews.
+The API rewrite keeps requests on the Vercel origin, which is important
+because the UI uses an HttpOnly, SameSite=Strict session cookie and
+`credentials: "same-origin"`. With this proxy, the API's
+`LEDGERCORE_ALLOWED_ORIGINS` does not need the Vercel URL; configure it only if
+the browser will call the API directly from a different origin.
+
+If the API is exposed through a Cloudflare Quick Tunnel, its hostname changes
+when the tunnel restarts. Update `LEDGERCORE_API_ORIGIN` and redeploy when it
+changes. A stable API hostname or named tunnel is preferable for a continuing
+demo. Preview deployments proxy to the configured API too; keep them on the
+synthetic demo database.
 
 Deploy from the Vercel dashboard or CLI. For a CLI deployment, run it from
 `web/` after linking the project:
@@ -220,13 +147,24 @@ npx vercel --prod
    the API health response.
 3. Sign in with a demo account on a database containing only synthetic demo
    data. Confirm the browser receives an `lc_session` cookie marked
-   `HttpOnly`, `Secure`, and `SameSite=Strict`.
+   `HttpOnly`, `Secure`, and `SameSite=Strict` (the API must have
+   `LEDGERCORE_COOKIE_SECURE=true`).
 4. Confirm a sign-out, then sign in again and check a read-only page and one
    non-destructive workflow. Do not test money movement against real data.
 5. Check backend logs and MySQL grants if the API starts but database-backed
    requests fail. A healthy `/api/health` response alone does not prove that
    MySQL is reachable.
 
+The API login limiter uses the socket peer address. Verify its behavior behind
+the Vercel rewrite: proxying can make multiple visitors share the backend's
+observed address, and Vercel does not forward external IPs through an arbitrary
+upstream proxy. Do not assume the per-IP limit distinguishes each browser.
+
 For changes to an existing database, use the repository's documented upgrade
 steps instead of rerunning the full installer. In particular, never rerun
 `install_all.sql` against a database containing records you need to preserve.
+
+This remains a university demo only. The backend currently validates the
+MySQL CA chain but not the certificate hostname for the Railway TCP Proxy;
+treat that as a residual transport security risk until the endpoint
+certificate and hostname can be aligned.

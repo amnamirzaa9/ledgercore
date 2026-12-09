@@ -62,7 +62,7 @@ function Frame({ nav, user, signOut, children, primary, bottom }: { nav: ReactNo
   return (
     <div className="min-h-screen flex">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70] bg-surface px-3 py-2 rounded-sm">Skip to content</a>
-      <nav aria-label="Main" className="sticky top-0 h-screen w-[248px] max-[1100px]:w-[76px] shrink-0 bg-surface border-r border-line px-4 max-[1100px]:px-3 py-5 flex flex-col gap-1 max-md:hidden transition-colors duration-300">
+      <nav aria-label="Main" className="sticky top-0 h-[100vh] max-h-[100vh] min-h-0 w-[248px] max-[1100px]:w-[76px] shrink-0 overflow-y-auto overscroll-y-contain bg-surface border-r border-line px-4 max-[1100px]:px-3 py-5 flex flex-col gap-1 max-md:hidden transition-colors duration-300">
         <Link to="/" className="flex items-center gap-2.5 px-2 pb-5 max-[1100px]:justify-center max-[1100px]:px-0 font-semibold text-base tracking-[-0.01em]"><Mark /><span className="max-[1100px]:sr-only">TransacX</span></Link>
         {primary}
         {nav}
