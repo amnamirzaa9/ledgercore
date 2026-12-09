@@ -37,9 +37,18 @@ function Queue() {
       const who = r ? `${r.customer}${r.amount ? ` · ${pkr(r.amount)}` : ""}` : undefined;
       setDlg(null); setWhy(""); setCur(null);
       if (v.action === "APPROVE" && res.status === "REJECTED") {
-        const hist = await api.get<Req[]>("/admin/requests?status=DONE").catch(() => [] as Req[]);
-        const reason = hist.find((h) => h.request_id === v.id)?.reason;
-        toast({ title: `Request #${v.id} could not be approved`, sub: reason ? `Declined automatically: ${reason}` : "The database declined it.", tone: "bad" });
+        let reason: string | null | undefined;
+        try {
+          const hist = await api.get<Req[]>("/admin/requests?status=DONE");
+          reason = hist.find((h) => h.request_id === v.id)?.reason;
+        } catch {
+          reason = undefined;
+        }
+        toast({
+          title: `Request #${v.id} could not be approved`,
+          sub: reason ? `Declined automatically: ${reason}` : "The database declined it. Refresh History for the reason.",
+          tone: "bad",
+        });
       } else toast({ title: `Request #${v.id} ${v.action === "APPROVE" ? "approved" : "rejected"}`, sub: who });
       qc.invalidateQueries({ queryKey: ["admin"] });
     },

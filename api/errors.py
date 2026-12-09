@@ -24,13 +24,13 @@ def translate(error):
             return 422, {"code": "rule", "message": dbx.message(error)}       # written for people by the procedures
         if c in dbx.NO_PERMISSION:
             return 403, {"code": "forbidden", "message": "You don't have permission to do that."}
-        if c in dbx.CONNECTION_LOST or c in (2003, 2005):
-            return 503, {"code": "offline", "message": "Can't reach the bank right now. Nothing was changed."}
+        if c in dbx.CONNECTION_LOST or c in (1040, 1044, 1045, 1049, 2003, 2005):
+            return 503, {"code": "offline", "message": "Can't reach the bank right now. We couldn't confirm the result; check activity before retrying."}
         if c == 1062:
             return 409, {"code": "duplicate", "message": "This was already submitted."}
     ref = "ERR-" + secrets.token_hex(3).upper()
-    log.exception("unexpected error %s", ref, exc_info=error)
-    return 500, {"code": "server", "message": "Something went wrong. Nothing was sent.", "ref": ref}
+    log.error("unexpected error %s", ref, exc_info=(type(error), error, error.__traceback__))
+    return 500, {"code": "server", "message": "Something went wrong. Check activity before retrying.", "ref": ref}
 
 
 def raise_http(error):

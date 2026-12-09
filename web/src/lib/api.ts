@@ -20,14 +20,12 @@ export const onSessionProblem = (fn: Listener) => {
 };
 
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
-
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE_URL}/api${path}`, {
+    res = await fetch(`/api${path}`, {
       method,
-      credentials: "include",
+      credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
         "X-LedgerCore": "1",
@@ -36,19 +34,27 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     });
   } catch {
     listeners.forEach((l) => l("offline"));
-    throw new ApiError(0, "offline", "Can't reach the bank right now. Nothing was changed.");
+    throw new ApiError(0, "offline", "Can't reach the bank right now. We couldn't confirm the result; check activity before retrying.");
   }
 
-  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  let data: { code?: string; message?: string; ref?: string } | null = null;
+  if (res.status !== 204) {
+    try {
+      data = await res.json();
+    } catch {
+      throw new ApiError(res.status, "invalid_response", "The bank returned an unreadable response.");
+    }
+  }
 
   if (!res.ok) {
     const code = data?.code ?? "error";
-    if (res.status === 401 && path !== "/me" && path !== "/auth/login") {
+    if (res.status === 401 && path !== "/me" && path !== "/auth/login" && path !== "/auth/logout") {
       listeners.forEach((l) => l("session_ended"));
     }
-    throw new ApiError(res.status, code, data?.message ?? "Something went wrong. Nothing was sent.", data?.ref);
+    throw new ApiError(res.status, code, data?.message ?? "Something went wrong. Check activity before retrying.", data?.ref);
   }
 
+  if (res.status === 204) return null as T;
   return data as T;
 }
 

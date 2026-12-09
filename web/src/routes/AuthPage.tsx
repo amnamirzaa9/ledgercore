@@ -88,6 +88,8 @@ function SignIn({ note, email, setEmail, onAuthed, toUp }: { note: SignInNote; e
       <div><h1 className="text-[36px]/10 font-semibold tracking-[-0.03em] max-md:text-[28px]/9">Welcome back</h1><p className="text-[15px] text-ink-2 mt-1">Sign in to your accounts.</p></div>
       {note === "expired" && <Banner tone="pending" icon={<Clock3 size={18} />}><b className="font-semibold">Your session ended.</b> Sign in again. Nothing was sent twice.</Banner>}
       {note === "created" && <Banner tone="credit" icon={<CheckCircle2 size={18} />}>Account created. Sign in to continue.</Banner>}
+      {note === "offline" && err?.code !== "offline" && <Banner tone="debit" icon={<CloudOff size={18} />}><b className="font-semibold">Can't reach the bank right now.</b> Try signing in again when the service is available.</Banner>}
+      {note === "logout_unconfirmed" && <Banner tone="pending" icon={<CloudOff size={18} />}>You are signed out on this device, but the bank could not confirm that the server session ended.</Banner>}
       {err?.code === "offline" && <Banner tone="debit" icon={<CloudOff size={18} />}><b className="font-semibold">Can't reach the bank right now.</b> Try again in a moment.</Banner>}
       <Field label="Email" htmlFor="si-email"><TextInput id="si-email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} icon={<Mail size={18} />} placeholder="you@example.pk" required /></Field>
       <Field label="Password" htmlFor="si-pass" error={err && err.code !== "offline" ? err.message : null}><Password id="si-pass" value={password} onChange={setPassword} auto="current-password" error={err && err.code !== "offline"} /></Field>

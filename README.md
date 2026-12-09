@@ -97,17 +97,20 @@ For a single-server demo, build the web app once (`npm run build` in `web/`) and
 There are **no default database passwords**: the API refuses to start until
 they are set in the environment or `api/.env` (git-ignored). For non-local
 MySQL connections, also set `LEDGERCORE_DB_SSL_CA`; the API rejects remote
-connections without verified TLS. Other settings are optional:
+connections without CA-chain validation. Hostname verification is currently
+disabled for the Railway TCP Proxy certificate mismatch; see
+[`deploy.md`](deploy.md) and [`docs/production_database_setup.md`](docs/production_database_setup.md)
+for this remaining transport-security limitation. Other settings are optional:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `LEDGERCORE_DB_HOST` / `_PORT` / `_NAME` | `localhost` / `3306` / `ledgercore` | MySQL server |
 | `LEDGERCORE_DB_CUSTOMER_USER` / `_PASSWORD` | `ledger_customer` / — | customer app login |
 | `LEDGERCORE_DB_ADMIN_USER` / `_PASSWORD` | `ledger_admin` / — | admin app login |
-| `LEDGERCORE_DB_SSL_CA` | — | CA certificate path; required for non-local MySQL and enables TLS certificate/hostname verification |
+| `LEDGERCORE_DB_SSL_CA` | — | CA certificate path; required for non-local MySQL and enables TLS certificate-chain verification (hostname verification is currently disabled for the Railway proxy) |
 | `LEDGERCORE_TIME_ZONE` | `+05:00` | every connection runs `SET time_zone`, so "today" is the same everywhere |
 | `LEDGERCORE_IDLE_MINUTES` | `15` | a session with no request for this long is signed out (`sp_log_out`) and its connection closed |
-| `LEDGERCORE_LOGIN_PER_MINUTE` | `10` | sign-in/sign-up attempts per minute per IP |
+| `LEDGERCORE_LOGIN_PER_MINUTE` | `10` | sign-in/sign-up attempts per minute per socket peer; behind a reverse proxy, multiple visitors may share that peer |
 | `LEDGERCORE_COOKIE_SECURE` | `false` | set `true` behind HTTPS |
 | `LEDGERCORE_ALLOWED_ORIGINS` | `http://localhost:5173` | dev-server origin for CORS |
 
@@ -123,7 +126,7 @@ How the API keeps the database's rules: each signed-in browser gets its **own** 
 .\.venv\Scripts\python.exe web\e2e\e2e_web.py                  # browser end-to-end, API running on :8000
 ```
 
-All three need a **disposable** database rebuilt from scratch and loaded with `sample_data`; they create customers and move demo money through the procedures. The regression checks and the e2e test read with a root login (`LEDGERCORE_TEST_ROOT_PASSWORD`) only to verify results.
+The API integration tests, regression checks, and e2e test need a **disposable** database rebuilt from scratch and loaded with `sample_data`; they create customers and move demo money through the procedures. The API connection/safety unit tests also run without database credentials. The regression checks and the e2e test read with a root login (`LEDGERCORE_TEST_ROOT_PASSWORD`) only to verify results.
 
 ## Run the Streamlit app
 

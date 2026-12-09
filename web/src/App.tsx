@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
-import { api, onSessionProblem, type User } from "./lib/api";
+import { api, ApiError, onSessionProblem, type User } from "./lib/api";
 import { Auth, AppShell } from "./components/shell";
 import { Button, Card, Empty, SkeletonRows } from "./components/ui";
 import AuthPage from "./routes/AuthPage";
@@ -26,7 +26,7 @@ const Reports = lazy(() => import("./routes/admin/Reports"));
 const AdminActivity = lazy(() => import("./routes/admin/AdminActivity"));
 const AdminSettings = lazy(() => import("./routes/admin/AdminSettings"));
 
-export type SignInNote = "expired" | "offline" | "created" | null;
+export type SignInNote = "expired" | "offline" | "logout_unconfirmed" | "created" | null;
 
 export default function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
@@ -34,9 +34,21 @@ export default function App() {
   const qc = useQueryClient();
   const nav = useNavigate();
   const loc = useLocation();
+  const requestedPath = (loc.state as { from?: unknown } | null)?.from;
+  let destination: string | null = null;
+  if (typeof requestedPath === "string" && requestedPath.startsWith("/")) {
+    try {
+      const target = new URL(requestedPath, window.location.origin);
+      if (target.origin === window.location.origin) destination = `${target.pathname}${target.search}${target.hash}`;
+    } catch {
+      destination = null;
+    }
+  }
 
   useEffect(() => {
-    api.get<{ user: User | null }>("/session").then((r) => setUser(r.user)).catch(() => setUser(null));
+    api.get<{ user: User | null }>("/session")
+      .then((r) => setUser(r.user))
+      .catch(() => { setUser(null); setNote("offline"); });
   }, []);
 
   useEffect(() => onSessionProblem((why) => {
@@ -44,8 +56,12 @@ export default function App() {
   }), [qc, nav]);
 
   const signOut = useCallback(async () => {
-    try { await api.post("/auth/logout"); } catch { /* already gone */ }
-    qc.clear(); setUser(null); setNote(null); nav("/signin", { replace: true });
+    let nextNote: SignInNote = null;
+    try { await api.post("/auth/logout"); }
+    catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) nextNote = "logout_unconfirmed";
+    }
+    qc.clear(); setUser(null); setNote(nextNote); nav("/signin", { replace: true });
   }, [qc, nav]);
 
   if (user === undefined) return <div className="min-h-screen grid place-items-center"><span className="spinner text-primary" aria-label="Loading" /></div>;
@@ -53,9 +69,11 @@ export default function App() {
   if (!user) {
     return (
       <Routes>
-        <Route path="/signin" element={<AuthPage mode="in" note={note} onAuthed={(u) => { setUser(u); setNote(null); nav(u.role === "ADMIN" ? "/admin" : "/", { replace: true }); }} setNote={setNote} />} />
+        <Route path="/signin" element={<AuthPage mode="in" note={note} onAuthed={(u) => { setUser(u); setNote(null); nav(destination ?? (u.role === "ADMIN" ? "/admin" : "/"), { replace: true }); }} setNote={setNote} />} />
         <Route path="/register" element={<AuthPage mode="up" note={note} onAuthed={(u) => { setUser(u); nav("/", { replace: true }); }} setNote={setNote} />} />
-        <Route path="*" element={<Navigate to="/signin" replace state={{ from: loc.pathname }} />} />
+        <Route path="*" element={isApplicationPath(loc.pathname)
+          ? <Navigate to="/signin" replace state={{ from: `${loc.pathname}${loc.search}${loc.hash}` }} />
+          : <NoAccess />} />
       </Routes>
     );
   }
@@ -82,6 +100,7 @@ export default function App() {
                 <Route path="/admin/reports" element={<Reports />} />
                 <Route path="/admin/activity" element={<AdminActivity />} />
                 <Route path="/admin/settings" element={<AdminSettings />} />
+                <Route path="/dashboard" element={<Navigate to="/admin" replace />} />
                 <Route path="/" element={<Navigate to="/admin" replace />} />
                 <Route path="/signin" element={<Navigate to="/admin" replace />} />
                 <Route path="*" element={<NoAccess admin />} />
@@ -95,6 +114,7 @@ export default function App() {
                 <Route path="/send" element={<Send />} />
                 <Route path="/activity" element={<Activity />} />
                 <Route path="/requests" element={<Requests />} />
+                <Route path="/dashboard" element={<Navigate to="/" replace />} />
                 <Route path="/signin" element={<Navigate to="/" replace />} />
                 <Route path="/register" element={<Navigate to="/" replace />} />
                 <Route path="*" element={<NoAccess />} />
@@ -105,6 +125,11 @@ export default function App() {
       </AppShell>
     </Auth.Provider>
   );
+}
+
+function isApplicationPath(path: string) {
+  return path === "/" || path === "/dashboard" || path.startsWith("/admin/") || path === "/admin" ||
+    ["/accounts", "/open", "/send", "/activity", "/requests"].some((route) => path === route || path.startsWith(`${route}/`));
 }
 
 function NoAccess({ admin }: { admin?: boolean }) {

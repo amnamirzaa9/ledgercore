@@ -30,12 +30,13 @@ commands. This page is authoritative for the Railway database and
   does not create a source-IP allowlist for Render.
 - Configure and verify MySQL TLS before sending credentials over the public
   proxy. Obtain the MySQL server CA certificate through a trusted channel and
-  provide it to Render as a secret file. The backend supports CA-chain and
-  hostname verification when `LEDGERCORE_DB_SSL_CA` points to that file.
-  Never disable verification to work around a certificate error. If the
-  server certificate does not validate for the proxy hostname, provision a
-  suitable certificate or choose a supported private/trusted connection path;
-  do not proceed with unverified TLS.
+  provide it to Render as a secret file. The backend validates the CA chain
+  when `LEDGERCORE_DB_SSL_CA` points to that file, but currently disables
+  hostname verification because the Railway TCP Proxy certificate did not
+  match the proxy hostname. This is a known transport-security limitation;
+  it is not equivalent to fully verified TLS. Use only synthetic demo data.
+  The long-term fix is a stable endpoint with a certificate SAN matching its
+  hostname, followed by enabling and verifying hostname checking in the API.
 
 Railway's TCP Proxy exposes the database to external connections and may incur
 egress charges. The MySQL account host `%` used below matches connections from
@@ -63,14 +64,16 @@ same values in the private SQL copy and these Render environment variables:
 | `LEDGERCORE_IDLE_MINUTES` | `15` |
 | `LEDGERCORE_LOGIN_PER_MINUTE` | `10` |
 | `LEDGERCORE_COOKIE_SECURE` | `true` |
-| `LEDGERCORE_ALLOWED_ORIGINS` | Comma-separated production Vercel origin(s) |
+| `LEDGERCORE_ALLOWED_ORIGINS` | Direct browser origins only; not required for the same-origin Vercel proxy |
 
 Use the Railway-generated proxy hostname and port, but **do not** use Railway
 root/administrator credentials for either application account. Do not place
 database values in Vercel `VITE_*` variables or commit them to the repository.
-`LEDGERCORE_DB_SSL_CA` enables PyMySQL TLS with both CA and server-identity
-verification. The API rejects non-local database connections if the CA path
-is missing; local loopback development may continue without TLS.
+`LEDGERCORE_DB_SSL_CA` enables PyMySQL TLS with CA-chain validation; the API
+currently passes `ssl_verify_identity=False` for the Railway proxy mismatch.
+The API rejects non-local database connections if the CA path is missing;
+local loopback development may continue without TLS. Do not describe the
+current remote connection as hostname-verified.
 
 ### Prepare private credential files
 
@@ -121,9 +124,14 @@ Enter that administrator password at the prompt:
 mysql --host=YOUR_PROXY_HOST --port=YOUR_PROXY_PORT --user=YOUR_DB_ADMIN --password
 ```
 
-Use the MySQL client's verified TLS options for the connection if available;
-for MySQL 8 clients, use `--ssl-mode=VERIFY_IDENTITY` and the trusted CA file
-with `--ssl-ca=PATH_TO_CA_FILE`. Then, in the client, run the private installer:
+Use the MySQL client's verified TLS options for the connection if available.
+For MySQL 8 clients, `--ssl-mode=VERIFY_IDENTITY` and the trusted CA file
+(`--ssl-ca=PATH_TO_CA_FILE`) verify both the chain and hostname. If that
+verification fails for the proxy hostname, stop and resolve the certificate
+mismatch rather than weakening client verification. The API currently has
+hostname verification disabled as documented above, so a successful API
+connection alone does not establish hostname identity. Then, in the client,
+run the private installer:
 
 ```text
 SOURCE install_prod.local.sql;
@@ -279,11 +287,13 @@ file configured on Render. A successful session should report a non-empty
 SHOW SESSION STATUS LIKE 'Ssl_cipher';
 ```
 
-The API's PyMySQL connection enables CA and hostname verification when
+The API's PyMySQL connection enables CA-chain validation when
 `LEDGERCORE_DB_SSL_CA` is set and rejects non-local connections without it.
-An invalid CA, hostname, or TLS handshake fails the connection rather than
-falling back to plaintext. Verify the TLS test against the Railway TCP proxy
-before enabling the public demo.
+Hostname verification is currently disabled for the Railway proxy mismatch;
+an invalid CA or TLS handshake still fails rather than falling back to
+plaintext. Test MySQL clients with `VERIFY_IDENTITY`; treat a hostname
+mismatch as unresolved and use only synthetic data until a matching endpoint
+certificate is available.
 
 ## Existing tests
 
@@ -300,8 +310,9 @@ python -m pytest api\tests -q
 python tests\qa_regression_checks.py
 ```
 
-The API tests require the local database environment variables and sample
-loader data. The SQL suites are run in a MySQL client on that disposable
+The API integration tests require the local database environment variables
+and sample-loader data; the API unit/safety tests run without database
+credentials. The SQL suites are run in a MySQL client on that disposable
 database: run `tests/b2_unit_tests.sql` first after setting
 `SET @b2_test_confirm_disposable = 1;` in the same connection, then run
 `tests/full_flow_test.sql` and `tests/b1_unit_tests.sql` as needed, and
@@ -315,9 +326,10 @@ and side effects. These suites were not run by this guide's installer.
 - The database is externally reachable through Railway TCP Proxy. The
   application accounts use `%`, which does not limit access to Render.
 - TLS behavior depends on the Railway MySQL server certificate and the
-  public proxy hostname. The backend verifies the CA and hostname but cannot
-  make an incompatible certificate valid; validate this exact route before
-  public use.
+  public proxy hostname. The backend validates the CA chain but currently
+  does not verify the hostname. This is a residual security risk; align the
+  certificate SAN with a stable endpoint hostname and then enable identity
+  verification before using anything beyond synthetic demo data.
 - Railway may restrict MySQL roles, user management, event scheduler changes,
   or global settings. Confirm each operation on a fresh disposable service.
 - The API keeps database sessions in memory. Run one persistent Render

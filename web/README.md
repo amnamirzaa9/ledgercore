@@ -11,6 +11,10 @@ npm run build      # type-checks, then writes dist/ (served by the API at http:/
 ```
 
 Start the API first (see the root README). Node 20+.
+For Vercel, set `LEDGERCORE_API_ORIGIN` to the backend's HTTPS origin; the
+programmatic config proxies `/api` and enables direct refreshes on React
+routes. The browser uses relative API paths, so do not set `VITE_API_URL`.
+See the root [`deploy.md`](../deploy.md) for deployment details.
 
 ## Structure
 

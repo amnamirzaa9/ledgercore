@@ -34,12 +34,12 @@ def settings(ssl_ca=""):
 
 
 @patch("api.dbx.pymysql.connect", return_value=Connection())
-def test_connect_verifies_tls_when_ca_is_configured(connect):
+def test_connect_verifies_ca_but_not_hostname_when_ca_is_configured(connect):
     dbx.connect(settings(r"C:\certs\mysql-ca.pem"), "ledger_customer", "secret")
 
     assert connect.call_args.kwargs["ssl_ca"] == r"C:\certs\mysql-ca.pem"
     assert connect.call_args.kwargs["ssl_verify_cert"] is True
-    assert connect.call_args.kwargs["ssl_verify_identity"] is True
+    assert connect.call_args.kwargs["ssl_verify_identity"] is False
 
 
 @patch("api.dbx.pymysql.connect", return_value=Connection())
